@@ -391,7 +391,7 @@ final class CryptoVectorTests: XCTestCase {
         let msg = keys.encryptMessage("Meet at 5", nonce: Array(UInt8(1)...8))
         XCTAssertEqual(msg, "#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ")
         XCTAssertEqual(keys.decryptMessage("#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ"), "Meet at 5")
-        XCTAssertNil(keys.decryptMessage("#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwR"))
+        XCTAssertNil(keys.decryptMessage("#E1AQIDBAUGBwgYQHgv3QjSULrPPEctZLbRwQ"))
     }
 
     func testPassphrase() {
