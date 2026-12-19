@@ -32,6 +32,9 @@ jobs:
         run: pio run -v -e esp32dev -e esp32dev-release
         working-directory: microcontroller-src
 
+      - name: Install OpenSSL headers for firmware tests
+        run: dpkg -s libssl-dev >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev)
+
       - name: Run tests
         run: pio test -v
         working-directory: microcontroller-src
