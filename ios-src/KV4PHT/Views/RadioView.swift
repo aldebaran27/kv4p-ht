@@ -42,6 +42,9 @@ struct RadioView: View {
                     Stepper("Squelch \(radio.squelch)", value: $radio.squelch, in: 0...8)
                     Toggle("Wide (25 kHz)", isOn: $radio.wideBandwidth)
                     Toggle("High power", isOn: $radio.highPower)
+                    if radio.supportsFreeDv {
+                        Toggle("Digital voice (FreeDV 2400B)", isOn: $radio.freeDv)
+                    }
                 }
             }
             pttBar

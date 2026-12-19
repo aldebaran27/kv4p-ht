@@ -34,6 +34,11 @@ final class RadioController: ObservableObject {
     @Published var txTone: UInt8 = 0 { didSet { if txTone != oldValue { sendTones() } } }
     @Published var squelch: UInt8 = 1 { didSet { if squelch != oldValue { session.setSquelch(squelch, now: now) } } }
     @Published var wideBandwidth = true { didSet { if wideBandwidth != oldValue { session.setBandwidth(wideBandwidth ? .wide : .narrow, now: now) } } }
+    @Published var freeDv = false {
+        didSet { if freeDv != oldValue && !applyingRadioState { session.setFreeDv(freeDv, now: now) } }
+    }
+    @Published private(set) var supportsFreeDv = false
+    private var cancellables = Set<AnyCancellable>()
     @Published var highPower = true { didSet { if highPower != oldValue { session.setHighPower(highPower, now: now) } } }
 
     // App settings
@@ -96,7 +101,14 @@ final class RadioController: ObservableObject {
             guard let self else { return }
             self.session.receive(bytes, now: self.now)
         }
-        audio.onTxBlock = { [weak self] block in self?.session.sendTxAudio(block) }
+        audio.onTxBlock = { [weak self] block in
+            guard let self else { return }
+            self.session.sendTxAudio(block, now: self.now)
+        }
+        // FreeDV voice is encrypted only while on-air encryption is turned on.
+        keys.$airEncryptionEnabled.combineLatest(keys.$airKeys)
+            .sink { [weak self] on, airKeys in self?.session.airKeys = on ? airKeys : nil }
+            .store(in: &cancellables)
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
         session.linkKeyFor = { [weak self] name in self?.keys.linkKey(for: name) }
@@ -202,6 +214,8 @@ final class RadioController: ObservableObject {
         if wideBandwidth != (desired.bandwidth == .wide) { wideBandwidth = desired.bandwidth == .wide }
         let hp = desired.flags.contains(.highPower)
         if highPower != hp { highPower = hp }
+        supportsFreeDv = session.supportsFreeDv
+        if freeDv != session.isFreeDv { freeDv = session.isFreeDv }
     }
 
     // MARK: Tuning

@@ -79,6 +79,33 @@ public final class RadioSession {
 
     public var isReady: Bool { hello != nil }
     public var isPttRequested: Bool { desired.flags.contains(.pttRequested) }
+    public var isFreeDv: Bool { desired.flags.contains(.freeDv2400b) }
+    public var supportsFreeDv: Bool { hello?.firmware.hasFreeDv2400b ?? false }
+
+    // MARK: FreeDV digital voice
+
+    private lazy var freeDvVoice = FreeDvVoicePath()
+    private var freeDvTxCipher: FreeDvCipherBox?
+    private var freeDvRxCipher: FreeDvCipherBox?
+
+    #if canImport(CryptoKit)
+    /// Group keys for on-air encryption, or nil for plain FreeDV (only set while it's turned on).
+    public var airKeys: AirKeys? {
+        didSet {
+            freeDvTxCipher = airKeys.map { FreeDvCipherBox(FreeDvCipher(keys: $0)) }
+            freeDvRxCipher = airKeys.map { FreeDvCipherBox(FreeDvCipher(keys: $0)) }
+        }
+    }
+    #endif
+
+    /// Switches the radio between analog FM and FreeDV 2400B digital voice.
+    public func setFreeDv(_ on: Bool, now: Double) {
+        guard !on || supportsFreeDv else { return }
+        freeDvVoice?.reset()
+        change(now: now) {
+            if on { $0.flags.insert(.freeDv2400b) } else { $0.flags.remove(.freeDv2400b) }
+        }
+    }
     public var isTxAllowed: Bool { desired.flags.contains(.txAllowed) }
 
     /// Call when the Bluetooth link drops or is replaced.
@@ -154,7 +181,13 @@ public final class RadioSession {
         case .debugInfo, .debugError, .debugWarn, .debugDebug, .debugTrace:
             onEvent(.firmwareMessage(String(decoding: payload, as: UTF8.self)))
         case .rxDigital:
-            break // FreeDV: not in the first iPhone version.
+            guard isReady, isFreeDv, payload.count == Codec2Voice.frameBytes, let voice = freeDvVoice else { return }
+            var frame = payload
+            if let cipher = freeDvRxCipher {
+                guard let plain = cipher.decrypt(payload, now: now) else { return } // lead-in: mute
+                frame = plain
+            }
+            onEvent(.rxAudio(voice.decode16k(frame)))
         }
     }
 
@@ -338,13 +371,36 @@ public final class RadioSession {
 
     /// Sends one 249-sample block of 16 kHz mono microphone audio while PTT is requested.
     /// Blocks are dropped when the radio's flow-control window is full, like on Android.
-    public func sendTxAudio(_ block: ArraySlice<Int16>) {
+    public func sendTxAudio(_ block: ArraySlice<Int16>, now: Double = 0) {
         guard isReady, isPttRequested, block.count == Audio.frameSamples else { return }
+        if isFreeDv {
+            sendFreeDv(block, now: now)
+            return
+        }
         let adpcm = encoder.encodeBlock(block)
         let frame = wireVendor(.txAudio, adpcm)
         guard pendingDesiredFrame == nil, window >= frame.count else { return }
         window -= frame.count
         send(frame)
+    }
+
+    private func sendFreeDv(_ block: ArraySlice<Int16>, now: Double) {
+        guard let voice = freeDvVoice else { return }
+        for frame in voice.encode16k(block) {
+            var out = frame
+            if let cipher = freeDvTxCipher {
+                if let lead = cipher.lead(now: now) { sendDigital(lead) }
+                out = cipher.encrypt(frame)
+            }
+            sendDigital(out)
+        }
+    }
+
+    private func sendDigital(_ frame: [UInt8]) {
+        let wire = wireVendor(.txDigital, frame)
+        guard pendingDesiredFrame == nil, window >= wire.count else { return } // drop, like audio
+        window -= wire.count
+        send(wire)
     }
 
     // MARK: Packets
@@ -421,4 +477,19 @@ public final class RadioSession {
         send(frame)
         flushPendingPackets()
     }
+}
+
+/// Keeps RadioSession compiling where CryptoKit isn't available (Linux tests).
+final class FreeDvCipherBox {
+    #if canImport(CryptoKit)
+    let cipher: FreeDvCipher
+    init(_ cipher: FreeDvCipher) { self.cipher = cipher }
+    func lead(now: Double) -> [UInt8]? { cipher.leadFrameIfNewTransmission(now: now) }
+    func encrypt(_ f: [UInt8]) -> [UInt8] { cipher.encrypt(f) }
+    func decrypt(_ f: [UInt8], now: Double) -> [UInt8]? { cipher.decrypt(f, now: now) }
+    #else
+    func lead(now: Double) -> [UInt8]? { nil }
+    func encrypt(_ f: [UInt8]) -> [UInt8] { f }
+    func decrypt(_ f: [UInt8], now: Double) -> [UInt8]? { f }
+    #endif
 }

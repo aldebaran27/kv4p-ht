@@ -495,3 +495,61 @@ func bytes(_ hex: String) -> [UInt8] {
     return out
 }
 #endif
+
+final class FreeDvTests: XCTestCase {
+    func tone16k(_ n: Int) -> [Int16] {
+        (0..<n).map { Int16(8000 * sin(2 * Double.pi * 440 * Double($0) / 16000)) }
+    }
+
+    func testCodec2RoundTrip() throws {
+        let voice = try XCTUnwrap(FreeDvVoicePath())
+        let frames = voice.encode16k(tone16k(640 * 10))
+        XCTAssertEqual(frames.count, 10)
+        XCTAssertTrue(frames.allSatisfy { $0.count == 7 })
+        let pcm = frames.flatMap { voice.decode16k($0) }
+        XCTAssertEqual(pcm.count, 640 * 10)
+        let energy = pcm.suffix(3200).reduce(0.0) { $0 + Double($1) * Double($1) } / 3200
+        XCTAssertGreaterThan(energy, 1_000_000, "decoded speech should not be silent")
+    }
+
+    func testSessionSendsDigitalFramesWhilePtt() throws {
+        var sent: [[UInt8]] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { _ in })
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: sampleHello(windowSize: 8192)), now: 0)
+        session.setFreeDv(true, now: 1)
+        XCTAssertTrue(session.isFreeDv)
+        XCTAssertTrue(session.pttDown(now: 2))
+        sent.removeAll()
+        let audio = tone16k(249 * 6)
+        for i in 0..<6 { session.sendTxAudio(audio[(i * 249)..<((i + 1) * 249)], now: 2.1) }
+        var parser = Kiss.Parser()
+        let digital = sent.flatMap { parser.feed($0) }.compactMap { frame -> [UInt8]? in
+            if case let .vendor(cmd, payload) = frame, cmd == HostCommand.txDigital.rawValue { return payload }
+            return nil
+        }
+        XCTAssertEqual(digital.count, 2)              // 1494 samples at 16 kHz = 2 frames
+        XCTAssertTrue(digital.allSatisfy { $0.count == 7 })
+    }
+
+    #if canImport(CryptoKit)
+    func testEncryptedFreeDvSendsLeadFrame() throws {
+        var sent: [[UInt8]] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { _ in })
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: sampleHello(windowSize: 8192)), now: 0)
+        session.airKeys = AirKeys(groupKey: Array(UInt8(0xA0)..<0xC0))
+        session.setFreeDv(true, now: 1)
+        XCTAssertTrue(session.pttDown(now: 2))
+        sent.removeAll()
+        let audio = tone16k(249 * 3)
+        for i in 0..<3 { session.sendTxAudio(audio[(i * 249)..<((i + 1) * 249)], now: 2.1) }
+        var parser = Kiss.Parser()
+        let digital = sent.flatMap { parser.feed($0) }.filter {
+            if case let .vendor(cmd, _) = $0 { return cmd == HostCommand.txDigital.rawValue }
+            return false
+        }
+        XCTAssertEqual(digital.count, 2) // random lead-in + one encrypted voice frame
+    }
+    #endif
+}
