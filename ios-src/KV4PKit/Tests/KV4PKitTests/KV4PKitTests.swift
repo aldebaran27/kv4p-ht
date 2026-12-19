@@ -501,15 +501,28 @@ final class FreeDvTests: XCTestCase {
         (0..<n).map { Int16(8000 * sin(2 * Double.pi * 440 * Double($0) / 16000)) }
     }
 
+    /// A speech-like voiced signal: 150 Hz fundamental with falling harmonics.
+    func voiced16k(_ n: Int) -> [Int16] {
+        (0..<n).map { i in
+            let t = Double(i) / 16000
+            let v = (1...12).reduce(0.0) { $0 + sin(2 * Double.pi * 150 * Double($1) * t) / Double($1) }
+            return Int16(4000 * v)
+        }
+    }
+
     func testCodec2RoundTrip() throws {
         let voice = try XCTUnwrap(FreeDvVoicePath())
-        let frames = voice.encode16k(tone16k(640 * 10))
-        XCTAssertEqual(frames.count, 10)
+        let input = voiced16k(640 * 25) // one second
+        let frames = voice.encode16k(input)
+        XCTAssertEqual(frames.count, 25)
         XCTAssertTrue(frames.allSatisfy { $0.count == 7 })
         let pcm = frames.flatMap { voice.decode16k($0) }
-        XCTAssertEqual(pcm.count, 640 * 10)
-        let energy = pcm.suffix(3200).reduce(0.0) { $0 + Double($1) * Double($1) } / 3200
-        XCTAssertGreaterThan(energy, 1_000_000, "decoded speech should not be silent")
+        XCTAssertEqual(pcm.count, input.count)
+        func power(_ x: ArraySlice<Int16>) -> Double { x.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(x.count) }
+        let ratio = power(pcm.suffix(8000)) / power(input.suffix(8000))
+        // A vocoder doesn't preserve the waveform, but level should come back within about 10 dB.
+        XCTAssertGreaterThan(ratio, 0.1, "decoded level \(ratio) of input")
+        XCTAssertLessThan(ratio, 10)
     }
 
     func testSessionSendsDigitalFramesWhilePtt() throws {
