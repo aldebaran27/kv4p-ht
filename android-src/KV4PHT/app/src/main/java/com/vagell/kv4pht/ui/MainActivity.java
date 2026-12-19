@@ -924,6 +924,14 @@ public class MainActivity extends AppCompatActivity {
         }
 
         service.setAprsRetryMessagesEnabled(retryMessages);
+        service.setLinkEncryption(
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_ENCRYPTION, "false")),
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, "false")));
+        service.setAirEncryptionEnabled(
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_AIR_ENCRYPTION, "false")));
+        if (aprsAdapter != null) {
+            aprsAdapter.notifyDataSetChanged();  // message text depends on the group key
+        }
         applyAprsPositionAccuracy(service, settings.get(AppSetting.SETTING_APRS_POSITION_ACCURACY));
         String vhfBeaconFrequency = settings.get(AppSetting.SETTING_APRS_VHF_BEACON_FREQUENCY);
         if (vhfBeaconFrequency == null) {

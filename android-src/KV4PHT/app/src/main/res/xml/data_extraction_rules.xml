@@ -4,16 +4,11 @@
    for details.
 -->
 <data-extraction-rules>
+    <!-- Encryption keys are wrapped by a device-bound Keystore key; never copy them. -->
     <cloud-backup>
-        <!-- Apps that need selective backup can use <include> and <exclude> here.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="kv4p_secrets.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="kv4p_secrets.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

@@ -256,4 +256,32 @@
     <string name="firmware_flash_failed">Failed to update radio. If it keeps failing, use the web flasher at kv4p.com/firmware.html.</string>
     <string name="successfully_updated_firmware_and_nvs">Successfully updated firmware and radio configuration</string>
     <string name="flash_firmware_and_nvs_menu_message">This will replace the firmware and configuration on your kv4p HT. You\'ll choose your PCB version and band next.</string>
+
+    <!-- Encryption -->
+    <string name="encryption">Encryption</string>
+    <string name="link_encryption">Encrypt radio link</string>
+    <string name="link_require_bluetooth">Require encryption over Bluetooth</string>
+    <string name="link_encryption_on">\uD83D\uDD12 The link to this radio is encrypted.</string>
+    <string name="link_encryption_needs_usb">Connect the radio by USB to set up its encryption key.</string>
+    <string name="link_encryption_help">Encrypts voice, messages and control between this phone and the radio (USB and Bluetooth) with AES-256. The key is created on this phone and stored on the radio over USB. One phone per radio.</string>
+    <string name="link_encryption_required">This radio only accepts encrypted Bluetooth connections. Connect it by USB once with Encrypt radio link turned on.</string>
+    <string name="link_key_mismatch">Couldn\'t set up the encrypted link with this radio. Connect it by USB to set up encryption again.</string>
+    <string name="link_key_setup_failed">The radio couldn\'t save its encryption key.</string>
+    <string name="air_encryption">Encrypt digital voice and APRS messages on air</string>
+    <string name="air_encryption_warning_title">Encrypted transmissions</string>
+    <string name="air_encryption_warning">Encrypting transmissions to hide their meaning is not allowed on amateur radio or GMRS in the US and most other countries. Only turn this on where your license permits encryption.\n\nOnly FreeDV digital voice and APRS messages are encrypted. Analog FM voice is never encrypted. While this is on, unencrypted FreeDV voice will sound garbled, and messages are limited to 32 characters.</string>
+    <string name="air_encryption_note">On-air encryption is illegal on amateur and GMRS frequencies in most countries. Analog FM voice is never encrypted.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="air_group_key">Group key</string>
+    <string name="air_group_key_not_set">Not set</string>
+    <string name="air_group_key_set">Set · %1$s</string>
+    <string name="air_group_key_hint">Group key or passphrase</string>
+    <string name="air_group_key_help">Everyone in your group needs the same key. Generate one and share it privately, or agree on a long passphrase. Compare the code shown after saving to confirm you match.</string>
+    <string name="air_group_key_generate">Generate</string>
+    <string name="air_group_key_remove">Remove</string>
+    <string name="air_group_key_saving">Saving key…</string>
+    <string name="air_group_key_save_failed">Couldn\'t save the group key.</string>
+    <string name="air_group_key_required">Set a group key first.</string>
+    <string name="encrypted_message_too_long">Encrypted messages can be at most %1$d characters.</string>
+    <string name="encrypted_message_unreadable">(encrypted message)</string>
 </resources>
