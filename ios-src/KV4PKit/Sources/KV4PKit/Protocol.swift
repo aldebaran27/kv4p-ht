@@ -9,6 +9,7 @@ public enum HostCommand: UInt8 {
     case linkHello = 0x10        // link encryption: not implemented on iOS yet
     case encrypted = 0x11
     case setLinkKey = 0x12
+    case pair = 0x13             // Bluetooth pairing (see LinkPairing)
 }
 
 public enum DeviceCommand: UInt8 {
@@ -21,6 +22,7 @@ public enum DeviceCommand: UInt8 {
     case linkHello = 0x10
     case encrypted = 0x11
     case linkKeyStatus = 0x12
+    case pair = 0x13
 }
 
 /// Bits shared by HostDesiredState.flags and DeviceState.flags.

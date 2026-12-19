@@ -5,7 +5,8 @@ import SwiftUI
 struct EncryptionSettingsView: View {
     @EnvironmentObject var keys: KeyStore
     @EnvironmentObject var radio: RadioController
-    @State private var linkKeyText = ""
+    @State private var confirmTurnOff = false
+    @Environment(\.dismiss) private var dismiss
     @State private var groupKeyText = ""
     @State private var working = false
     @State private var confirmAir = false
@@ -20,30 +21,27 @@ struct EncryptionSettingsView: View {
                     LabeledContent("Link", value: radio.linkEncrypted ? "Encrypted" : "Not encrypted")
                     if let fp = keys.linkKeyFingerprint(for: name) {
                         LabeledContent("Key fingerprint", value: fp)
-                        Button("Remove link key", role: .destructive) { keys.removeLinkKey(for: name) }
-                    } else {
-                        TextField("Paste the link key from the Android app", text: $linkKeyText)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .font(.body.monospaced())
-                        Button("Save link key") {
-                            if keys.importLinkKey(linkKeyText, for: name) {
-                                linkKeyText = ""
-                                message = "Saved. Reconnect to the radio to encrypt the link."
-                            } else {
-                                message = "That isn't a link key. It's 43 letters, digits, - and _."
-                            }
+                    }
+                    if radio.linkEncrypted {
+                        Toggle("Refuse unencrypted Bluetooth connections", isOn: Binding(
+                            get: { keys.requireEncryption(for: name) },
+                            set: { radio.setRequireEncryption($0) }))
+                        Button("Turn off link encryption", role: .destructive) { confirmTurnOff = true }
+                    }
+                    if radio.isConnected {
+                        Button(keys.linkKeyFingerprint(for: name) == nil ? "Pair over Bluetooth" : "Pair again") {
+                            dismiss()
+                            radio.offerPairing()
                         }
-                        .disabled(linkKeyText.isEmpty)
                     }
                 } else {
-                    Text("Connect to a radio to manage its link key.").foregroundStyle(.secondary)
+                    Text("Connect to a radio to set up its encrypted link.").foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Phone-to-radio link")
             } footer: {
-                Text("The Android app sets the radio's link key over USB. An iPhone can't set one over Bluetooth, "
-                     + "so copy the same key from the Android app. Both phones then use the encrypted link.")
+                Text("Pairing creates a key shared by this phone and the radio, so everything between them is "
+                     + "encrypted with AES-256. Pairing again replaces the key; other phones then need to pair too.")
             }
 
             Section {
@@ -82,6 +80,12 @@ struct EncryptionSettingsView: View {
             }
         }
         .navigationTitle("Encryption")
+        .alert("Turn off link encryption?", isPresented: $confirmTurnOff) {
+            Button("Cancel", role: .cancel) {}
+            Button("Turn off", role: .destructive) { radio.turnOffLinkEncryption() }
+        } message: {
+            Text("The radio forgets its key, so no phone's link to it is encrypted until one pairs again.")
+        }
         .alert("Encrypt on air?", isPresented: $confirmAir) {
             Button("Cancel", role: .cancel) {}
             Button("Turn on") { keys.airEncryptionEnabled = true }

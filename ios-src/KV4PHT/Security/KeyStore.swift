@@ -30,14 +30,21 @@ final class KeyStore: ObservableObject {
         linkKey(for: radioName).map(AirKeys.fingerprint)
     }
 
-    /// Accepts the 43-character key text exported from the Android app.
-    @discardableResult
-    func importLinkKey(_ text: String, for radioName: String) -> Bool {
-        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard s.count == 43, let key = AirKeys.deriveGroupKey(s), key.count == 32 else { return false }
+    /// Saves the key agreed by Bluetooth pairing.
+    func saveLinkKey(_ key: [UInt8], for radioName: String) {
+        guard key.count == 32 else { return }
         Self.write(key, "link:" + radioName)
         linkKeysVersion += 1
-        return true
+    }
+
+    /// Whether this phone asks the radio to refuse unencrypted Bluetooth connections.
+    func requireEncryption(for radioName: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "requireLinkEncryption:" + radioName)
+    }
+
+    func setRequireEncryption(_ on: Bool, for radioName: String) {
+        UserDefaults.standard.set(on, forKey: "requireLinkEncryption:" + radioName)
+        linkKeysVersion += 1
     }
 
     func removeLinkKey(for radioName: String) {

@@ -18,6 +18,10 @@ struct ContentView: View {
                 NavigationStack { ConnectView() }
             }
         }
+        .sheet(isPresented: Binding(get: { radio.pairingScreen != nil },
+                                    set: { if !$0 { radio.closePairing() } })) {
+            PairingView().environmentObject(radio)
+        }
         .alert("kv4p HT", isPresented: Binding(get: { radio.notice != nil },
                                                   set: { if !$0 { radio.notice = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -66,6 +70,7 @@ struct ConnectView: View {
             }
         }
         .navigationTitle("kv4p HT")
+        .onChange(of: radio.closeSettingsRequest) { _, _ in showSettings = false }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio).environmentObject(keys) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

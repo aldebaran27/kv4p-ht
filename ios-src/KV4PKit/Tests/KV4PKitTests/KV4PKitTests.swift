@@ -481,6 +481,96 @@ final class CryptoVectorTests: XCTestCase {
     }
 }
 
+final class PairingTests: XCTestCase {
+    let hostPub = bytes("04515c3d6eb9e396b904d3feca7f54fdcd0cc1e997bf375dca515ad0a6c3b4035f4536be3a50f318fbf9a5475902a221502bef0d57e08c53b2cc0a56f17d9f9354")
+    let devicePub = bytes("041f140146bfb1b251f84f4ddbe0d4cdcfd77afd984a9520e35794021f8312bb9eec995a08b1fa7704df3dcc0b50a9665263fb7711f95f9f8a449c5096e47c892b")
+
+    func testReferenceVectors() throws {
+        let hostPriv = try P256.KeyAgreement.PrivateKey(rawRepresentation: Array(UInt8(1)...32))
+        let devicePriv = try P256.KeyAgreement.PrivateKey(rawRepresentation: Array(UInt8(0x21)...0x40))
+        XCTAssertEqual(Array(hostPriv.publicKey.x963Representation), hostPub)
+        XCTAssertEqual(Array(devicePriv.publicKey.x963Representation), devicePub)
+        XCTAssertEqual(hexBytes(LinkPairing.commit(hostPub: hostPub)),
+                       "2f87e1c6b62e5826ee072dab494ca9a2bd9bcb756f024e50b9b68a1bb46fe2eb")
+        let shared = try XCTUnwrap(LinkPairing.sharedSecret(hostPriv, peerPub: devicePub))
+        XCTAssertEqual(hexBytes(shared), "4fe243908f378aa1c2a69538822e6ed908c3225d8692575507c649901245150a")
+        XCTAssertEqual(LinkPairing.sharedSecret(devicePriv, peerPub: hostPub), shared)
+        let keys = LinkPairing.deriveKeys(shared: shared, hostPub: hostPub, devicePub: devicePub)
+        XCTAssertEqual(hexBytes(keys.linkKey), "43f19392f87f9d306887c34fc492150f98556b8bcd304ddb54f4585be9c7f340")
+        XCTAssertEqual(hexBytes(keys.sasKey), "43cbef0b056f1efba191f64826512e06ac9b4d8fabf22777e23001eee928c617")
+        XCTAssertEqual(LinkPairing.colours(keys), [4, 4, 4, 2])
+        XCTAssertEqual(hexBytes(LinkPairing.hostConfirm(keys)), "bf141484393e50ca4f22760fb0041525")
+        var bad = devicePub
+        bad[64] ^= 1
+        XCTAssertNil(LinkPairing.sharedSecret(hostPriv, peerPub: bad))
+    }
+
+    /// Plays the radio's side of pairing on a radio that requires encryption, then the handshake.
+    func testSessionPairsThenEncrypts() throws {
+        var sent: [[UInt8]] = []
+        var events: [RadioSession.Event] = []
+        var savedKey: [UInt8]?
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { events.append($0) })
+        session.linkKeyFor = { _ in savedKey }
+        var hello = sampleHello(windowSize: 4096, lastError: 3)
+        hello[16] = 0x10 | 0x80
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue, payload: hello), now: 0)
+        XCTAssertEqual(events.last, .linkKeyMissing(radioName: "kv4p-vhf-A1B2C3"))
+
+        var parser = Kiss.Parser()
+        func lastVendor() throws -> (UInt8, [UInt8]) {
+            guard case let .vendor(cmd, payload) = try XCTUnwrap(parser.feed(try XCTUnwrap(sent.last)).last) else {
+                throw XCTSkip("not a vendor frame")
+            }
+            return (cmd, payload)
+        }
+
+        session.startPairing(now: 1)
+        XCTAssertEqual(events.last, .pairing(.started))
+        var (cmd, payload) = try lastVendor()
+        XCTAssertEqual(cmd, HostCommand.pair.rawValue)
+        XCTAssertEqual(payload.first, LinkPairing.Op.commit.rawValue)
+        let commit = Array(payload.dropFirst())
+
+        let radio = P256.KeyAgreement.PrivateKey()
+        let radioPub = Array(radio.publicKey.x963Representation)
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.pair.rawValue, payload: [1, 0] + radioPub), now: 1.1)
+        (cmd, payload) = try lastVendor()
+        XCTAssertEqual(payload.first, LinkPairing.Op.reveal.rawValue)
+        let phonePub = Array(payload.dropFirst())
+        XCTAssertEqual(LinkPairing.commit(hostPub: phonePub), commit, "reveal must match the commitment")
+        let shared = try XCTUnwrap(LinkPairing.sharedSecret(radio, peerPub: phonePub))
+        let keys = LinkPairing.deriveKeys(shared: shared, hostPub: phonePub, devicePub: radioPub)
+
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.pair.rawValue, payload: [2, 0, 0]), now: 1.2)
+        XCTAssertEqual(events.last, .pairing(.showColours(LinkPairing.colours(keys), needsButton: false)))
+
+        session.confirmPairing(now: 5)
+        (cmd, payload) = try lastVendor()
+        XCTAssertEqual(Array(payload.dropFirst()), LinkPairing.hostConfirm(keys))
+
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.pair.rawValue, payload: [3, 0]), now: 5.1)
+        XCTAssertTrue(events.contains(.pairing(.paired(radioName: "kv4p-vhf-A1B2C3", linkKey: keys.linkKey))))
+        savedKey = keys.linkKey
+        (cmd, payload) = try lastVendor()
+        XCTAssertEqual(cmd, HostCommand.linkHello.rawValue, "goes straight on to the link handshake")
+    }
+
+    func testClosedWindowAndSilentRadio() {
+        var events: [RadioSession.Event] = []
+        let session = RadioSession(send: { _ in }, onEvent: { events.append($0) })
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: { var h = sampleHello(windowSize: 4096); h[16] = 0x10; return h }()), now: 0)
+        session.startPairing(now: 1)
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.pair.rawValue, payload: [1, 1]), now: 1.1)
+        XCTAssertEqual(events.last, .pairing(.failed(.windowClosed)))
+        session.startPairing(now: 2)
+        session.tick(now: 2 + RadioSession.pairReplyTimeout + 0.1)
+        XCTAssertEqual(events.last, .pairing(.failed(.unsupported)))
+        XCTAssertFalse(session.isPairing)
+    }
+}
+
 func hex(_ key: SymmetricKey) -> String { key.withUnsafeBytes { hexBytes(Array($0)) } }
 func hex(_ b: [UInt8]) -> String { hexBytes(b) }
 func hexBytes(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }

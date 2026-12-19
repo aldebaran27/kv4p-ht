@@ -92,6 +92,19 @@ final class RadioController: ObservableObject {
     @Published private(set) var radioName: String?
     @Published private(set) var linkEncrypted = false
 
+    /// What the pairing sheet shows; nil = no sheet.
+    enum PairingScreen: Equatable {
+        /// Instructions; `reason` explains why pairing is needed (nil when the user chose to pair).
+        case offer(reason: String?)
+        case working
+        case colours([UInt8], needsButton: Bool, buttonReminder: Bool)
+        case done
+        case failed(String)
+    }
+    @Published var pairingScreen: PairingScreen?
+    /// True while a radio that can't be used without pairing is waiting for the user.
+    private var pairingRequired = false
+
     init(aprs: AprsStore, keys: KeyStore) {
         self.aprs = aprs
         self.keys = keys
@@ -185,14 +198,20 @@ final class RadioController: ObservableObject {
             linkEncrypted = on
         case .linkKeyMissing(let name):
             radioName = name
-            link = .problem("\(name) only accepts an encrypted link. Copy its link key from the Android app "
-                + "into Settings › Encryption, then connect again.")
-            ble.disconnect()
+            pairingRequired = true
+            pairingScreen = .offer(reason: "\(name) only accepts encrypted connections, and this phone isn't paired with it yet.")
         case .linkKeyRejected(let name):
             radioName = name
-            link = .problem("\(name) didn't accept this phone's link key. It may have been changed on the "
-                + "Android app; copy the current key into Settings › Encryption.")
-            ble.disconnect()
+            pairingRequired = true
+            pairingScreen = .offer(reason: "\(name) didn't accept this phone's key. It may have been paired with another phone since.")
+        case .pairing(let event):
+            handlePairing(event)
+        case .linkKeyStatus(let ok, let keySet, let requireBluetooth):
+            if let name = radioName {
+                if !keySet { keys.removeLinkKey(for: name) }
+                keys.setRequireEncryption(keySet && requireBluetooth, for: name)
+            }
+            if !ok { notice = "The radio couldn't change its encryption settings." }
         }
     }
 
@@ -216,6 +235,93 @@ final class RadioController: ObservableObject {
         if highPower != hp { highPower = hp }
         supportsFreeDv = session.supportsFreeDv
         if freeDv != session.isFreeDv { freeDv = session.isFreeDv }
+    }
+
+    // MARK: Pairing
+
+    /// Bumped to ask open Settings sheets to close (only one sheet can show at a time).
+    @Published private(set) var closeSettingsRequest = 0
+
+    /// Shows the pairing instructions (from Settings › Encryption).
+    func offerPairing() {
+        pairingRequired = false
+        closeSettingsRequest += 1
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000) // let the Settings sheet finish closing
+            self.pairingScreen = .offer(reason: nil)
+        }
+    }
+
+    func startPairing() {
+        pairingScreen = .working
+        session.startPairing(now: now)
+    }
+
+    func confirmPairing() {
+        pairingScreen = .working
+        session.confirmPairing(now: now)
+    }
+
+    /// The colours didn't match, or the user closed the sheet.
+    func cancelPairing(mismatch: Bool = false) {
+        session.cancelPairing()
+        if mismatch {
+            pairingScreen = .failed("Pairing cancelled. If the colours didn't match, someone nearby may be interfering: "
+                + "turn the radio off and on and pair again somewhere private.")
+        } else {
+            closePairing()
+        }
+    }
+
+    /// Dismisses the sheet; a radio that needs pairing is disconnected if it didn't happen.
+    func closePairing() {
+        pairingScreen = nil
+        if pairingRequired && !linkEncrypted {
+            pairingRequired = false
+            let name = radioName ?? "The radio"
+            disconnect()
+            link = .problem("\(name) needs this phone to be paired before it can connect.")
+        }
+    }
+
+    private func handlePairing(_ event: RadioSession.PairingEvent) {
+        switch event {
+        case .started:
+            pairingScreen = .working
+        case .showColours(let colours, let needsButton):
+            pairingScreen = .colours(colours, needsButton: needsButton, buttonReminder: false)
+        case .needsButton(let colours):
+            pairingScreen = .colours(colours, needsButton: true, buttonReminder: true)
+        case .paired(let name, let key):
+            keys.saveLinkKey(key, for: name)
+            pairingRequired = false
+            pairingScreen = .done
+        case .failed(let problem):
+            pairingScreen = .failed(Self.describe(problem))
+        }
+    }
+
+    private static func describe(_ problem: RadioSession.PairingProblem) -> String {
+        switch problem {
+        case .windowClosed:
+            return "The radio isn't accepting pairing right now. Turn it off and on again (or hold its button for "
+                + "5 seconds with no phone connected), then pair within 2 minutes."
+        case .unsupported: return "The radio didn't answer the pairing request. Its firmware may need updating."
+        case .rejected: return "The radio didn't accept the pairing. Try again."
+        case .timeout: return "Pairing took too long. Try again."
+        case .busy: return "Another phone is pairing with this radio right now."
+        case .storage: return "The radio couldn't save the key."
+        }
+    }
+
+    // MARK: Link key settings (need an encrypted link)
+
+    func setRequireEncryption(_ on: Bool) {
+        if !session.setRequireEncryption(on) { notice = "Connect over an encrypted link to change this." }
+    }
+
+    func turnOffLinkEncryption() {
+        if !session.clearRadioLinkKey() { notice = "Connect over an encrypted link to change this." }
     }
 
     // MARK: Tuning

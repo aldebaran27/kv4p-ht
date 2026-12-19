@@ -344,6 +344,7 @@ outer  = KISS SETHARDWARE vendor frame, command 0x11, payload:
 
 * One link key per radio: provisioning from a second phone replaces the first phone's key.
 * The link key is stored unencrypted in the ESP32's NVS flash. Someone with physical access to the board can read it. Enable ESP32 flash encryption if that matters.
+* Pairing over Bluetooth (`COMMAND_HOST_PAIR` / `COMMAND_PAIR`, 0x13) sets the link key without USB, inside a window that needs someone at the radio. See [docs/link-pairing.md](../../docs/link-pairing.md).
 * Link encryption protects the phone-to-radio hop only. What the radio transmits on air is unchanged. The Android app's separate on-air option encrypts FreeDV voice and APRS messages before they reach the radio.
 
 ## Flow Control

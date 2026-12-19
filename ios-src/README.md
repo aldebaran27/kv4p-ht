@@ -25,9 +25,9 @@ accessories without Apple's paid licence, so this app is Bluetooth only.
 - Keeps working with the screen locked (background audio and Bluetooth).
 
 Not possible from an iPhone: firmware updates (the radio only takes firmware
-over USB) and **setting** a radio's link key (the firmware only allows that
-over USB or an already-encrypted link). Copy the link key from the Android app
-into Settings › Encryption instead. Not ported yet: repeater lookup,
+over USB). The encrypted link is set up by **pairing over Bluetooth**
+(Settings › Encryption, or offered automatically by a radio that requires
+encryption); see `docs/link-pairing.md`. Not ported yet: repeater lookup,
 APRS digipeating, APRS-IS.
 
 ## Build and run

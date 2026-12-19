@@ -298,4 +298,51 @@ public final class FreeDvCipher {
 
     static func applyMask(_ f: [UInt8]) -> [UInt8] { (0..<7).map { f[$0] & mask[$0] } }
 }
+/// Bluetooth pairing crypto, matching the firmware's linkPairing.h and
+/// tools/crypto_vectors.py (P-256 ECDH, commit/reveal, four-colour check).
+public enum LinkPairing {
+    public static let pubLength = 65
+    public enum Op: UInt8 { case commit = 1, reveal = 2, confirm = 3, cancel = 4 }
+    public enum Reply: UInt8 { case key = 1, showing = 2, result = 3 }
+    public enum Status: UInt8 {
+        case ok = 0, windowClosed = 1, busy = 2, badRequest = 3, rejected = 4
+        case buttonRequired = 5, storageError = 6, timeout = 7
+    }
+    public static let colourNames = ["Red", "Green", "Blue", "Yellow", "Purple", "White"]
+
+    public struct Keys {
+        public let linkKey: [UInt8]
+        let sasKey: [UInt8]
+        let confirmKey: [UInt8]
+    }
+
+    public static func commit(hostPub: [UInt8]) -> [UInt8] {
+        Array(SHA256.hash(data: Array("kv4p pair commit v1".utf8) + hostPub))
+    }
+
+    /// ECDH x-coordinate with the peer's 65-byte public key; nil if it isn't a valid point.
+    public static func sharedSecret(_ own: P256.KeyAgreement.PrivateKey, peerPub: [UInt8]) -> [UInt8]? {
+        guard peerPub.count == pubLength, peerPub.first == 0x04,
+              let peer = try? P256.KeyAgreement.PublicKey(x963Representation: peerPub),
+              let secret = try? own.sharedSecretFromKeyAgreement(with: peer) else { return nil }
+        return secret.withUnsafeBytes { Array($0) }
+    }
+
+    public static func deriveKeys(shared: [UInt8], hostPub: [UInt8], devicePub: [UInt8]) -> Keys {
+        let okm = LinkCrypto.hkdf(ikm: shared, salt: hostPub + devicePub, info: Array("kv4p pair v1".utf8), length: 96)
+        return Keys(linkKey: Array(okm[0..<32]), sasKey: Array(okm[32..<64]), confirmKey: Array(okm[64..<96]))
+    }
+
+    /// Four colours (0..5), the same ones the radio's LED flashes.
+    public static func colours(_ keys: Keys) -> [UInt8] {
+        let mac = LinkCrypto.hmac(key: keys.sasKey, Array("kv4p pair sas v1".utf8))
+        let n = ((Int(mac[0]) << 8) | Int(mac[1])) % 1296
+        return [n / 216 % 6, n / 36 % 6, n / 6 % 6, n % 6].map(UInt8.init)
+    }
+
+    public static func hostConfirm(_ keys: Keys) -> [UInt8] {
+        Array(LinkCrypto.hmac(key: keys.confirmKey, Array("kv4p pair host confirm v1".utf8)).prefix(16))
+    }
+}
+
 #endif

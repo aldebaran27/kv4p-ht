@@ -21,6 +21,25 @@ public final class RadioSession {
         case linkKeyRejected(radioName: String)
         /// The radio requires an encrypted link but this phone has no key for it.
         case linkKeyMissing(radioName: String)
+        /// Bluetooth pairing progress.
+        case pairing(PairingEvent)
+        /// The radio's answer to a key change: whether it has a key and requires encryption.
+        case linkKeyStatus(ok: Bool, keySet: Bool, requireBluetooth: Bool)
+    }
+
+    public enum PairingEvent: Equatable {
+        case started
+        /// Ask the user whether the radio's LED shows these colours (0...5, see LinkPairing.colourNames).
+        case showColours([UInt8], needsButton: Bool)
+        /// The colours matched but the radio wants its button pressed first.
+        case needsButton([UInt8])
+        /// Save this key for the radio; the session goes straight on to encrypt the link.
+        case paired(radioName: String, linkKey: [UInt8])
+        case failed(PairingProblem)
+    }
+
+    public enum PairingProblem: Equatable {
+        case windowClosed, unsupported, rejected, timeout, busy, storage
     }
 
     /// The firmware version this code was written against (FirmwareUtils.PACKAGED_FIRMWARE_VER).
@@ -60,6 +79,22 @@ public final class RadioSession {
     private var linkCipher: LinkCipher?
     #endif
     private var handshake: (hello: Hello, key: [UInt8], nonce: [UInt8], startedAt: Double)?
+    /// The radio's latest HELLO, even one that couldn't be used yet (for pairing).
+    private var linkHello: Hello?
+    #if canImport(CryptoKit)
+    private enum PairStage { case committed, revealed, showing, confirming }
+    private var pairing: (priv: P256.KeyAgreement.PrivateKey, pub: [UInt8], stage: PairStage,
+                          devicePub: [UInt8], keys: LinkPairing.Keys?, deadline: Double)?
+    #endif
+    static let pairReplyTimeout: Double = 5
+    static let pairConfirmTimeout: Double = 85
+    public var isPairing: Bool {
+        #if canImport(CryptoKit)
+        return pairing != nil
+        #else
+        return false
+        #endif
+    }
 
     /// Builds a wire frame, sealing it when the link is encrypted.
     private func wireFrame(kissCommand: UInt8, payload: [UInt8]) -> [UInt8] {
@@ -115,6 +150,10 @@ public final class RadioSession {
         hello = nil
         lastDeviceState = nil
         handshake = nil
+        linkHello = nil
+        #if canImport(CryptoKit)
+        pairing = nil
+        #endif
         setCipher(nil)
         window = 0
         pendingDesiredFrame = nil
@@ -150,6 +189,7 @@ public final class RadioSession {
         switch cmd {
         case .hello:
             guard let hello = Hello(payload) else { return }
+            linkHello = hello
             if isLinkEncrypted && !encrypted {
                 setCipher(nil) // radio restarted
             }
@@ -165,7 +205,10 @@ public final class RadioSession {
         case .linkHello:
             handleLinkHelloReply(payload, now: now)
         case .linkKeyStatus:
-            break
+            guard payload.count == 3 else { return }
+            onEvent(.linkKeyStatus(ok: payload[0] == 0, keySet: payload[1] != 0, requireBluetooth: payload[2] & 1 != 0))
+        case .pair:
+            handlePairReply(payload, now: now)
         case .windowUpdate:
             guard let size = WindowUpdate.size(payload) else { return }
             window += Int(size)
@@ -237,6 +280,16 @@ public final class RadioSession {
             if hello.requiresLinkEncryption { onEvent(.linkKeyMissing(radioName: hello.name)) }
             return hello.requiresLinkEncryption
         }
+        startHandshake(hello, key: key, now: now)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    #if canImport(CryptoKit)
+    private func startHandshake(_ hello: Hello, key: [UInt8], now: Double) {
+        setCipher(nil)
         window = Int(hello.firmware.windowSize)
         pendingDesiredFrame = nil
         pendingPackets.removeAll()
@@ -246,10 +299,134 @@ public final class RadioSession {
         let frame = Kiss.encodeVendorFrame(command: HostCommand.linkHello.rawValue, payload: nonce)
         window -= frame.count
         send(frame)
-        return true
+    }
+    #endif
+
+    // MARK: Bluetooth pairing
+
+    /// Starts pairing with the connected radio, which must be in its pairing window
+    /// (2 minutes after power-on, or after holding its button 5 s with no phone connected).
+    public func startPairing(now: Double) {
+        #if canImport(CryptoKit)
+        guard let hello = linkHello, hello.firmware.hasLinkCrypto else {
+            onEvent(.pairing(.failed(.unsupported)))
+            return
+        }
+        handshake = nil
+        if !isReady { window = Int(hello.firmware.windowSize) }
+        if pairing != nil { sendPair([LinkPairing.Op.cancel.rawValue]) }
+        let priv = P256.KeyAgreement.PrivateKey()
+        let pub = Array(priv.publicKey.x963Representation)
+        pairing = (priv, pub, .committed, [], nil, now + RadioSession.pairReplyTimeout)
+        sendPair([LinkPairing.Op.commit.rawValue] + LinkPairing.commit(hostPub: pub))
+        onEvent(.pairing(.started))
         #else
-        return false
+        onEvent(.pairing(.failed(.unsupported)))
         #endif
+    }
+
+    /// The user says the radio's LED shows the same colours.
+    public func confirmPairing(now: Double) {
+        #if canImport(CryptoKit)
+        guard var p = pairing, let keys = p.keys else { return }
+        p.stage = .confirming
+        p.deadline = now + RadioSession.pairReplyTimeout + 1
+        pairing = p
+        sendPair([LinkPairing.Op.confirm.rawValue] + LinkPairing.hostConfirm(keys))
+        #endif
+    }
+
+    /// The user says the colours differ, or closed the pairing screen.
+    public func cancelPairing() {
+        #if canImport(CryptoKit)
+        guard pairing != nil else { return }
+        pairing = nil
+        sendPair([LinkPairing.Op.cancel.rawValue])
+        #endif
+    }
+
+    private func sendPair(_ payload: [UInt8]) {
+        // Pairing goes out even before the radio is "ready" (it may refuse plaintext otherwise).
+        let frame = wireVendor(.pair, payload)
+        window -= frame.count
+        send(frame)
+    }
+
+    private func handlePairReply(_ payload: [UInt8], now: Double) {
+        #if canImport(CryptoKit)
+        guard var p = pairing, payload.count >= 2, let reply = LinkPairing.Reply(rawValue: payload[0]) else { return }
+        let status = LinkPairing.Status(rawValue: payload[1]) ?? .badRequest
+        func fail(_ problem: PairingProblem) {
+            pairing = nil
+            onEvent(.pairing(.failed(problem)))
+        }
+        func problem(_ s: LinkPairing.Status) -> PairingProblem {
+            switch s {
+            case .windowClosed: return .windowClosed
+            case .busy: return .busy
+            case .timeout: return .timeout
+            case .storageError: return .storage
+            default: return .rejected
+            }
+        }
+        switch (reply, p.stage) {
+        case (.key, .committed):
+            guard status == .ok, payload.count == 2 + LinkPairing.pubLength else { return fail(problem(status)) }
+            p.devicePub = Array(payload[2...])
+            p.stage = .revealed
+            p.deadline = now + RadioSession.pairReplyTimeout
+            pairing = p
+            sendPair([LinkPairing.Op.reveal.rawValue] + p.pub)
+        case (.showing, .revealed):
+            guard status == .ok, payload.count == 3,
+                  let shared = LinkPairing.sharedSecret(p.priv, peerPub: p.devicePub) else {
+                return fail(problem(status == .ok ? .badRequest : status))
+            }
+            let keys = LinkPairing.deriveKeys(shared: shared, hostPub: p.pub, devicePub: p.devicePub)
+            p.keys = keys
+            p.stage = .showing
+            p.deadline = now + RadioSession.pairConfirmTimeout
+            pairing = p
+            onEvent(.pairing(.showColours(LinkPairing.colours(keys), needsButton: payload[2] != 0)))
+        case (.result, .confirming), (.result, .showing):
+            guard let keys = p.keys else { return }
+            if status == .buttonRequired {
+                p.stage = .showing
+                p.deadline = now + RadioSession.pairConfirmTimeout
+                pairing = p
+                onEvent(.pairing(.needsButton(LinkPairing.colours(keys))))
+                return
+            }
+            guard status == .ok, p.stage == .confirming, let hello = linkHello else { return fail(problem(status)) }
+            pairing = nil
+            onEvent(.pairing(.paired(radioName: hello.name, linkKey: keys.linkKey)))
+            startHandshake(hello, key: keys.linkKey, now: now)
+        default:
+            break
+        }
+        #endif
+    }
+
+    // MARK: Key management (only over an encrypted link)
+
+    /// Requires (or stops requiring) encryption for Bluetooth connections to this radio.
+    @discardableResult
+    public func setRequireEncryption(_ on: Bool) -> Bool {
+        guard isLinkEncrypted else { return false }
+        let frame = wireVendor(.setLinkKey, [2, on ? 1 : 0])
+        window -= frame.count
+        send(frame)
+        return true
+    }
+
+    /// Removes the radio's link key, turning link encryption off for every phone.
+    @discardableResult
+    public func clearRadioLinkKey() -> Bool {
+        guard isLinkEncrypted else { return false }
+        let frame = wireVendor(.setLinkKey, [0, 0])
+        window -= frame.count
+        send(frame)
+        return true
     }
 
     private func handleLinkHelloReply(_ payload: [UInt8], now: Double) {
@@ -298,6 +475,13 @@ public final class RadioSession {
             handshake = nil
             onEvent(.linkKeyRejected(radioName: h.hello.name))
         }
+        #if canImport(CryptoKit)
+        if let p = pairing, now > p.deadline {
+            pairing = nil
+            sendPair([LinkPairing.Op.cancel.rawValue])
+            onEvent(.pairing(.failed(p.stage == .committed ? .unsupported : .timeout)))
+        }
+        #endif
         guard isReady, let device = lastDeviceState,
               device.appliedSequence < desired.sequence,
               now - lastSentAt >= RadioSession.resendAfter,

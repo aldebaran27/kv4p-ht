@@ -63,6 +63,7 @@ struct RadioView: View {
                 Button("Tune") { tune() }
             }
         }
+        .onChange(of: radio.closeSettingsRequest) { _, _ in showSettings = false }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio).environmentObject(keys) }
         .onAppear { freqText = String(format: "%.4f", radio.rxMHz) }
         .onChange(of: radio.rxMHz) { _, mhz in
