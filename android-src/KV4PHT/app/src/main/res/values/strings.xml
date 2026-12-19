@@ -263,10 +263,37 @@
     <string name="link_encryption">Encrypt radio link</string>
     <string name="link_require_bluetooth">Require encryption over Bluetooth</string>
     <string name="link_encryption_on">\uD83D\uDD12 The link to this radio is encrypted.</string>
-    <string name="link_encryption_needs_usb">Connect the radio by USB to set up its encryption key.</string>
-    <string name="link_encryption_help">Encrypts voice, messages and control between this phone and the radio (USB and Bluetooth) with AES-256. The key is created on this phone and stored on the radio over USB. One phone per radio.</string>
-    <string name="link_encryption_required">This radio only accepts encrypted Bluetooth connections. Connect it by USB once with Encrypt radio link turned on.</string>
-    <string name="link_key_mismatch">Couldn\'t set up the encrypted link with this radio. Connect it by USB to set up encryption again.</string>
+    <string name="link_encryption_needs_usb">Pair this phone with the radio over Bluetooth, or connect it by USB, to set up its encryption key.</string>
+    <string name="link_encryption_help">Encrypts voice, messages and control between this phone and the radio (USB and Bluetooth) with AES-256. Set the key up by pairing over Bluetooth or by connecting the radio by USB.</string>
+    <string name="link_encryption_required">This radio only accepts encrypted Bluetooth connections, and this phone has no key for it.</string>
+    <string name="link_key_mismatch">This radio didn\'t accept this phone\'s encryption key. It may have been paired with another phone since.</string>
+    <string name="link_pairing_title">Pair with radio</string>
+    <string name="link_pairing_button">Pair over Bluetooth</string>
+    <string name="link_pairing_intro">Pairing sets up the encryption key between this phone and the radio over Bluetooth. It replaces any key the radio already has, so other phones will need to pair again.</string>
+    <string name="link_pairing_offer">To pair, turn the radio off and on again (or hold its button for 5 seconds with no phone connected), then tap Pair within 2 minutes. Do this somewhere private.</string>
+    <string name="link_pairing_start">Pair</string>
+    <string name="link_pairing_working">Talking to the radio…</string>
+    <string name="link_pairing_compare">The radio\'s light is flashing four colours. Do they match these, in this order?</string>
+    <string name="link_pairing_compare_button">The radio\'s light is flashing four colours. If they match these, in this order, press the radio\'s button, then tap They match.</string>
+    <string name="link_pairing_press_button">Press the radio\'s button, then tap They match again.</string>
+    <string name="link_pairing_match">They match</string>
+    <string name="link_pairing_no_match">They don\'t match</string>
+    <string name="link_pairing_mismatch">Pairing cancelled. If the colours didn\'t match, someone nearby may be interfering: turn the radio off and on and pair again somewhere private.</string>
+    <string name="link_pairing_done_title">Paired</string>
+    <string name="link_pairing_done">This phone is paired with the radio and the link is now encrypted.</string>
+    <string name="link_pairing_window_closed">The radio isn\'t accepting pairing right now. Turn it off and on again (or hold its button for 5 seconds with no phone connected), then pair within 2 minutes.</string>
+    <string name="link_pairing_unsupported">The radio didn\'t answer the pairing request. Its firmware may need updating.</string>
+    <string name="link_pairing_failed">The radio didn\'t accept the pairing. Try again.</string>
+    <string name="link_pairing_timeout">Pairing took too long. Try again.</string>
+    <string name="link_pairing_busy">Another phone is pairing with this radio right now.</string>
+    <string-array name="link_pairing_colour_names">
+        <item>Red</item>
+        <item>Green</item>
+        <item>Blue</item>
+        <item>Yellow</item>
+        <item>Purple</item>
+        <item>White</item>
+    </string-array>
     <string name="link_key_setup_failed">The radio couldn\'t save its encryption key.</string>
     <string name="air_encryption">Encrypt digital voice and APRS messages on air</string>
     <string name="air_encryption_warning_title">Encrypted transmissions</string>

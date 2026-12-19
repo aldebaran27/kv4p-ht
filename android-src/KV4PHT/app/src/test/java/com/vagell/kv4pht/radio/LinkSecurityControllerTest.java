@@ -31,6 +31,7 @@ import android.content.SharedPreferences;
 
 import com.vagell.kv4pht.crypto.LinkCipher;
 import com.vagell.kv4pht.crypto.LinkCrypto;
+import com.vagell.kv4pht.crypto.LinkPairing;
 import com.vagell.kv4pht.crypto.SecretStore;
 
 import java.nio.ByteBuffer;
@@ -74,6 +75,11 @@ public class LinkSecurityControllerTest {
         @Override public void postDelayed(Runnable task, long delayMs) { pending = task; }
         @Override public void cancel(Runnable task) { if (pending == task) pending = null; }
         @Override public void onLinkStateChanged() { stateChanges++; }
+        final List<LinkSecurityController.PairingUpdate> pairing = new ArrayList<>();
+        boolean enabledByPairing = false;
+        @Override public void onPairing(LinkSecurityController.PairingUpdate update) { pairing.add(update); }
+        @Override public void linkEncryptionEnabledByPairing() { enabledByPairing = true; }
+        LinkSecurityController.PairingUpdate lastPairing() { return pairing.get(pairing.size() - 1); }
     }
 
     private static final class IdentityWrapper implements SecretStore.Wrapper {
@@ -148,11 +154,15 @@ public class LinkSecurityControllerTest {
     }
 
     @Test
-    public void wrongKeyOverBluetoothFailsTheConnection() {
+    public void wrongKeyOverBluetoothOffersPairingThenFailsIfDeclined() {
         store.putLinkKey(NAME, LinkCrypto.randomBytes(32));
         controller.onHello(1, hello(true, true, 0), false);
         answerHello(LinkCrypto.randomBytes(32));
         assertFalse(controller.isEncrypted());
+        assertNull(host.failed);
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.OFFER, host.lastPairing().kind);
+        assertEquals(LinkSecurityController.Problem.KEY_MISMATCH, host.lastPairing().problem);
+        controller.declinePairing();
         assertEquals(LinkSecurityController.Problem.KEY_MISMATCH, host.failed);
         assertNotNull(store.getLinkKey(NAME));
     }
@@ -195,17 +205,98 @@ public class LinkSecurityControllerTest {
     }
 
     @Test
-    public void handshakeTimeoutOverBluetoothFails() {
+    public void handshakeTimeoutOverBluetoothOffersPairing() {
         store.putLinkKey(NAME, LinkCrypto.randomBytes(32));
         controller.onHello(1, hello(true, true, 0), false);
         host.pending.run();
+        assertEquals(LinkSecurityController.Problem.KEY_MISMATCH, host.lastPairing().problem);
+        controller.declinePairing();
         assertEquals(LinkSecurityController.Problem.KEY_MISMATCH, host.failed);
     }
 
     @Test
-    public void requiredEncryptionWithoutKeyFails() {
+    public void requiredEncryptionWithoutKeyOffersPairing() {
         assertTrue(controller.onHello(1, hello(true, true, Protocol.DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED), false));
+        assertNull(host.failed);
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.OFFER, host.lastPairing().kind);
+        assertEquals(LinkSecurityController.Problem.ENCRYPTION_REQUIRED, host.lastPairing().problem);
+        controller.declinePairing();
         assertEquals(LinkSecurityController.Problem.ENCRYPTION_REQUIRED, host.failed);
+    }
+
+    /** Plays the radio's side of Bluetooth pairing, as linkPairing.h does. Returns the link key. */
+    private byte[] pairWithFakeRadio(boolean needsButton) {
+        controller.startPairing();
+        byte[] commitFrame = lastSentFrame();
+        assertEquals(Protocol.SndCommand.COMMAND_HOST_PAIR.getValue(), commitFrame[6] & 0xFF);
+        assertEquals(LinkPairing.OP_COMMIT, commitFrame[7]);
+        byte[] commit = Arrays.copyOfRange(commitFrame, 8, 8 + 32);
+
+        LinkPairing.Ephemeral radio = LinkPairing.generate();
+        byte[] keyReply = new byte[2 + 65];
+        keyReply[0] = (byte) LinkPairing.REPLY_KEY;
+        keyReply[1] = (byte) LinkPairing.STATUS_OK;
+        System.arraycopy(radio.publicKey, 0, keyReply, 2, 65);
+        controller.onPairReply(buf(keyReply), 0, keyReply.length);
+
+        byte[] revealFrame = lastSentFrame();
+        assertEquals(LinkPairing.OP_REVEAL, revealFrame[7]);
+        byte[] hostPub = Arrays.copyOfRange(revealFrame, 8, 8 + 65);
+        assertArrayEquals("reveal must match the commitment", commit, LinkPairing.commit(hostPub));
+        byte[] shared = LinkPairing.sharedSecret(radio, hostPub);
+        LinkPairing.Keys keys = LinkPairing.deriveKeys(shared, hostPub, radio.publicKey);
+
+        controller.onPairReply(buf(new byte[] {(byte) LinkPairing.REPLY_SHOWING, 0, (byte) (needsButton ? 1 : 0)}), 0, 3);
+        LinkSecurityController.PairingUpdate show = host.lastPairing();
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.SHOW_COLOURS, show.kind);
+        assertArrayEquals("phone and radio show the same colours", LinkPairing.colours(keys), show.colours);
+        assertEquals(needsButton, show.needsButton);
+
+        controller.confirmPairing();
+        byte[] confirmFrame = lastSentFrame();
+        assertEquals(LinkPairing.OP_CONFIRM, confirmFrame[7]);
+        assertArrayEquals(LinkPairing.hostConfirm(keys), Arrays.copyOfRange(confirmFrame, 8, 8 + 16));
+        return keys.linkKey;
+    }
+
+    @Test
+    public void pairingSavesKeyThenEncryptsTheLink() {
+        assertTrue(controller.onHello(1, hello(true, true, Protocol.DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED), false));
+        byte[] linkKey = pairWithFakeRadio(false);
+        controller.onPairReply(buf(new byte[] {(byte) LinkPairing.REPLY_RESULT, 0}), 0, 2);
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.PAIRED, host.lastPairing().kind);
+        assertArrayEquals(linkKey, store.getLinkKey(NAME));
+        assertTrue(host.enabledByPairing);
+        answerHello(linkKey);  // the controller went straight on to the link handshake
+        assertTrue(controller.isEncrypted());
+        assertNull(host.failed);
+    }
+
+    @Test
+    public void pairingWaitsForTheRadioButton() {
+        controller.onHello(1, hello(true, false, 0), false);
+        pairWithFakeRadio(true);
+        controller.onPairReply(buf(new byte[] {(byte) LinkPairing.REPLY_RESULT, (byte) LinkPairing.STATUS_BUTTON_REQUIRED}), 0, 2);
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.NEEDS_BUTTON, host.lastPairing().kind);
+        assertNull(store.getLinkKey(NAME));
+        controller.confirmPairing();
+        controller.onPairReply(buf(new byte[] {(byte) LinkPairing.REPLY_RESULT, 0}), 0, 2);
+        assertEquals(LinkSecurityController.PairingUpdate.Kind.PAIRED, host.lastPairing().kind);
+        assertNotNull(store.getLinkKey(NAME));
+    }
+
+    @Test
+    public void closedWindowAndSilentRadioAreReported() {
+        controller.onHello(1, hello(true, false, 0), false);
+        controller.startPairing();
+        controller.onPairReply(buf(new byte[] {(byte) LinkPairing.REPLY_KEY, (byte) LinkPairing.STATUS_WINDOW_CLOSED}), 0, 2);
+        assertEquals(LinkSecurityController.Problem.PAIR_WINDOW_CLOSED, host.lastPairing().problem);
+        assertFalse(controller.isPairing());
+
+        controller.startPairing();
+        host.pending.run();  // no answer: old firmware
+        assertEquals(LinkSecurityController.Problem.PAIR_UNSUPPORTED, host.lastPairing().problem);
+        assertNull(store.getLinkKey(NAME));
     }
 
     @Test

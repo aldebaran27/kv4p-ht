@@ -88,6 +88,7 @@ import com.vagell.kv4pht.data.ChannelMemory;
 import com.vagell.kv4pht.data.AprsFeedRepository;
 import com.vagell.kv4pht.data.AprsFeedRow;
 import com.vagell.kv4pht.data.AppDatabase;
+import com.vagell.kv4pht.data.AppSetting;
 import com.vagell.kv4pht.data.PhysicalButtonSetting;
 import com.vagell.kv4pht.data.RoomAprsRepository;
 import com.vagell.kv4pht.firmware.FirmwareUtils;
@@ -367,6 +368,12 @@ public class RadioAudioService extends Service {
         default void unknownLocation() {}
         default void forcedPttStart() {}
         default void forcedPttEnd() {}
+        /** A radio needs pairing before this phone can use it; ask the user. */
+        default void linkPairingOffered(String reason) {}
+        default void linkPairingStarted() {}
+        /** Show these colours (0..5, see LinkPairing.COLOUR_ARGB) for the user to compare. */
+        default void linkPairingColours(int[] colours, boolean needsButton, boolean buttonReminder) {}
+        default void linkPairingFinished(boolean paired, String message) {}
         default void beaconNowRequested() {}
         default void setRadioType(RadioModuleType ratioType) {}
         default void showNotification(String notificationChannelId, int notificationTypeId, String title, String message, String tapIntentName) {}
@@ -544,7 +551,62 @@ public class RadioAudioService extends Service {
         public void onLinkStateChanged() {
             scheduleConnectionStatePublish();
         }
+        @Override
+        public void onPairing(LinkSecurityController.PairingUpdate update) {
+            switch (update.kind) {
+                case OFFER:
+                    callbacks.linkPairingOffered(getString(linkProblemMessage(update.problem)));
+                    break;
+                case STARTED:
+                    callbacks.linkPairingStarted();
+                    break;
+                case SHOW_COLOURS:
+                    callbacks.linkPairingColours(update.colours, update.needsButton, false);
+                    break;
+                case NEEDS_BUTTON:
+                    callbacks.linkPairingColours(update.colours, true, true);
+                    break;
+                case PAIRED:
+                    callbacks.linkPairingFinished(true, getString(R.string.link_pairing_done));
+                    break;
+                case FAILED:
+                default:
+                    callbacks.linkPairingFinished(false, getString(linkProblemMessage(update.problem)));
+                    break;
+            }
+        }
+        @Override
+        public void linkEncryptionEnabledByPairing() {
+            AppDatabase db = AppDatabase.getInstance(getApplicationContext());
+            new Thread(() -> db.saveAppSetting(AppSetting.SETTING_LINK_ENCRYPTION, "true"),
+                "save-link-setting").start();
+        }
     };
+
+    /** Shows the pairing instructions; the user starts pairing from there. */
+    public void offerLinkPairing() {
+        handler.post(() -> callbacks.linkPairingOffered(getString(R.string.link_pairing_intro)));
+    }
+
+    /** Starts Bluetooth pairing with the connected radio (it must be in its pairing window). */
+    public void startLinkPairing() {
+        handler.post(() -> linkSecurity().startPairing());
+    }
+
+    /** The user confirmed the radio's LED shows the same colours. */
+    public void confirmLinkPairing() {
+        handler.post(() -> linkSecurity().confirmPairing());
+    }
+
+    /** The user said the colours differ, or closed the pairing dialog. */
+    public void cancelLinkPairing() {
+        handler.post(() -> linkSecurity().cancelPairing());
+    }
+
+    /** The user declined to pair a radio that needs it: disconnect, as without pairing. */
+    public void declineLinkPairing() {
+        handler.post(() -> linkSecurity().declinePairing());
+    }
 
     private static int linkProblemMessage(LinkSecurityController.Problem problem) {
         switch (problem) {
@@ -552,6 +614,16 @@ public class RadioAudioService extends Service {
                 return R.string.link_encryption_required;
             case KEY_MISMATCH:
                 return R.string.link_key_mismatch;
+            case PAIR_WINDOW_CLOSED:
+                return R.string.link_pairing_window_closed;
+            case PAIR_UNSUPPORTED:
+                return R.string.link_pairing_unsupported;
+            case PAIR_FAILED:
+                return R.string.link_pairing_failed;
+            case PAIR_TIMEOUT:
+                return R.string.link_pairing_timeout;
+            case PAIR_BUSY:
+                return R.string.link_pairing_busy;
             case KEY_SETUP_FAILED:
             default:
                 return R.string.link_key_setup_failed;
@@ -3365,6 +3437,10 @@ public class RadioAudioService extends Service {
 
             case COMMAND_LINK_KEY_STATUS:
                 linkSecurity().onLinkKeyStatus(param, offset, len);
+                break;
+
+            case COMMAND_PAIR:
+                linkSecurity().onPairReply(param, offset, len);
                 break;
 
             case COMMAND_RX_AUDIO:

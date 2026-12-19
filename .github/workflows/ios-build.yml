@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ios-app
+      - link-pairing
       - main
     paths:
       - 'ios-src/**'

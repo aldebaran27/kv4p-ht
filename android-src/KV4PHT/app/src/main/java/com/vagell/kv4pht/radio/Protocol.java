@@ -78,7 +78,8 @@ public final class Protocol {
         COMMAND_HOST_TX_AX25(0x0F), // [float freqTx, uint8 bw, uint8 ctcssTx, AX.25 bytes]
         COMMAND_HOST_LINK_HELLO(0x10), // [hostNonce[16]]
         COMMAND_HOST_ENCRYPTED(0x11),  // [seq u64, AES-256-GCM(inner frame), tag[16]]
-        COMMAND_HOST_SET_LINK_KEY(0x12); // [op, flags, key[32]?]
+        COMMAND_HOST_SET_LINK_KEY(0x12), // [op, flags, key[32]?]
+        COMMAND_HOST_PAIR(0x13); // [op, ...] Bluetooth pairing (see crypto/LinkPairing.java)
         private final int value;
         SndCommand(int value) {
             this.value = value;
@@ -100,7 +101,8 @@ public final class Protocol {
         COMMAND_RX_DIGITAL(0x0E),
         COMMAND_LINK_HELLO(0x10),       // [status, deviceNonce[16], confirm[16]]
         COMMAND_ENCRYPTED(0x11),        // unwrapped by KissParser, never delivered
-        COMMAND_LINK_KEY_STATUS(0x12);  // [status, keySet, flags]
+        COMMAND_LINK_KEY_STATUS(0x12),  // [status, keySet, flags]
+        COMMAND_PAIR(0x13);             // [op, status, ...] Bluetooth pairing replies
         private static final RcvCommand[] VALUES = values();
         private final int value;
         RcvCommand(int value) {
@@ -478,6 +480,11 @@ public final class Protocol {
         /** Starts a link-encryption handshake. Call with no link cipher set. */
         public void sendLinkHello(byte[] hostNonce) {
             sendKv4pVendorFrame(SndCommand.COMMAND_HOST_LINK_HELLO, hostNonce, hostNonce.length);
+        }
+
+        /** Sends one Bluetooth pairing message (see crypto/LinkPairing.java). */
+        public void sendPair(byte[] payload) {
+            sendKv4pVendorFrame(SndCommand.COMMAND_HOST_PAIR, payload, payload.length);
         }
 
         /** Sets, updates or clears the radio's link key (see LinkCrypto.KEY_OP_*). */

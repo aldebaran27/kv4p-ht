@@ -149,6 +149,7 @@ public class MainActivity extends AppCompatActivity {
 
     // The main service that handles USB with the ESP32, incoming and outgoing audio, data, etc.
     private RadioAudioService radioAudioService = null;
+    private final LinkPairingDialogs linkPairingDialogs = new LinkPairingDialogs(this, () -> radioAudioService);
     private boolean aprsMessagesObserved;
     private boolean aprsAutoFollow = true;
     private boolean aprsUserScrolling;
@@ -537,6 +538,26 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void forcedPttEnd() { // When user releases physical PTT.
                     endPttUi();
+                }
+
+                @Override
+                public void linkPairingOffered(String reason) {
+                    runOnUiThread(() -> linkPairingDialogs.offer(reason));
+                }
+
+                @Override
+                public void linkPairingStarted() {
+                    runOnUiThread(linkPairingDialogs::started);
+                }
+
+                @Override
+                public void linkPairingColours(int[] colours, boolean needsButton, boolean buttonReminder) {
+                    runOnUiThread(() -> linkPairingDialogs.colours(colours, needsButton, buttonReminder));
+                }
+
+                @Override
+                public void linkPairingFinished(boolean paired, String message) {
+                    runOnUiThread(() -> linkPairingDialogs.finished(paired, message));
                 }
 
                 @Override

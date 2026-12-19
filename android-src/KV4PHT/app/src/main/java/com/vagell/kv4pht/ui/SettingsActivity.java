@@ -561,6 +561,15 @@ public class SettingsActivity extends AppCompatActivity {
         attachSwitch(R.id.aprsIgateSwitch, this::setAprsIgate);
         attachSwitch(R.id.aprsIsDisplaySwitch, this::setAprsIsDisplay);
         attachSwitch(R.id.linkEncryptionSwitch, enabled -> applyLinkEncryption());
+        View pairButton = findViewById(R.id.linkPairButton);
+        if (pairButton != null) {
+            pairButton.setOnClickListener(v -> {
+                if (radioAudioService != null) {
+                    radioAudioService.offerLinkPairing();
+                    finish(); // the pairing dialogs show on the main screen
+                }
+            });
+        }
         attachSwitch(R.id.linkRequireBluetoothSwitch, enabled -> applyLinkEncryption());
         attachSwitch(R.id.airEncryptionSwitch, this::onAirEncryptionSwitched);
     }
@@ -688,6 +697,12 @@ public class SettingsActivity extends AppCompatActivity {
         }
         boolean linkEnabled = isChecked(R.id.linkEncryptionSwitch);
         this.<Switch>findViewById(R.id.linkRequireBluetoothSwitch).setEnabled(linkEnabled);
+        View pairButton = findViewById(R.id.linkPairButton);
+        if (pairButton != null) {
+            // Pairing sets (or replaces) the key over Bluetooth; it needs a connected radio.
+            pairButton.setVisibility(radioAudioService != null && radioAudioService.isRadioConnected()
+                ? View.VISIBLE : View.GONE);
+        }
         if (radioAudioService != null && radioAudioService.isLinkEncrypted()) {
             linkStatus.setText(R.string.link_encryption_on);
             linkStatus.setVisibility(View.VISIBLE);
