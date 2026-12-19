@@ -82,9 +82,14 @@ final class RadioController: ObservableObject {
     var isConnected: Bool { if case .connected = link { return true } else { return false } }
 
     private let aprs: AprsStore
+    private let keys: KeyStore
+    /// The radio's name from its HELLO (also set when the link can't be opened).
+    @Published private(set) var radioName: String?
+    @Published private(set) var linkEncrypted = false
 
-    init(aprs: AprsStore) {
+    init(aprs: AprsStore, keys: KeyStore) {
         self.aprs = aprs
+        self.keys = keys
         ble.onStateChange = { [weak self] state in self?.bleStateChanged(state) }
         ble.onDiscovered = { [weak self] radios in self?.nearbyRadios = radios }
         ble.onBytes = { [weak self] bytes in
@@ -94,6 +99,7 @@ final class RadioController: ObservableObject {
         audio.onTxBlock = { [weak self] block in self?.session.sendTxAudio(block) }
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
+        session.linkKeyFor = { [weak self] name in self?.keys.linkKey(for: name) }
         aprs.sendFrame = { [weak self] frame, frequency in
             guard let self, self.isConnected else { return false }
             if frequency != nil && self.isMemoryScanning { return false } // like Android: no beacons mid-scan
@@ -141,6 +147,7 @@ final class RadioController: ObservableObject {
     private func handle(_ event: RadioSession.Event) {
         switch event {
         case .connected(let hello):
+            radioName = hello.name
             if case .connecting(let name) = link { link = .connected(name) } else { link = .connected(hello.name) }
             bandLabel = hello.firmware.moduleType == .vhf ? "VHF" : "UHF"
             firmwareWarning = hello.firmware.version == RadioSession.expectedFirmwareVersion ? nil
@@ -162,6 +169,18 @@ final class RadioController: ObservableObject {
             break
         case .ax25(let bytes):
             aprs.receive(bytes)
+        case .linkEncrypted(let on):
+            linkEncrypted = on
+        case .linkKeyMissing(let name):
+            radioName = name
+            link = .problem("\(name) only accepts an encrypted link. Copy its link key from the Android app "
+                + "into Settings › Encryption, then connect again.")
+            ble.disconnect()
+        case .linkKeyRejected(let name):
+            radioName = name
+            link = .problem("\(name) didn't accept this phone's link key. It may have been changed on the "
+                + "Android app; copy the current key into Settings › Encryption.")
+            ble.disconnect()
         }
     }
 

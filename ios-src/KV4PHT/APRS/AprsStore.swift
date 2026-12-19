@@ -29,6 +29,8 @@ final class AprsStore: NSObject, ObservableObject {
         var msgId: String?
         var state: State
         var tries = 0
+        /// What actually goes on air (ciphertext when encrypted); nil = `text`.
+        var wireText: String?
     }
 
     enum BeaconFrequency: String, CaseIterable, Identifiable {
@@ -89,7 +91,10 @@ final class AprsStore: NSObject, ObservableObject {
     private var wantsBeaconFix = false
     private let fileURL: URL
 
-    override init() {
+    private let keys: KeyStore
+
+    init(keys: KeyStore) {
+        self.keys = keys
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("aprs.json")
@@ -143,7 +148,7 @@ final class AprsStore: NSObject, ObservableObject {
                 if let seen = recentlyAcked[key], Date().timeIntervalSince(seen) < 600 { return }
                 recentlyAcked[key] = Date()
             }
-            messages.append(Message(time: Date(), peer: from, outgoing: false, text: text,
+            messages.append(Message(time: Date(), peer: from, outgoing: false, text: readable(text),
                                     msgId: id, state: .received))
         case .ack(let to, let id) where to.caseInsensitiveCompare(me) == .orderedSame:
             updateOutgoing(peer: from, id: id, to: .acked)
@@ -169,12 +174,18 @@ final class AprsStore: NSObject, ObservableObject {
             return status + motion + (comment.isEmpty ? "" : " · " + comment)
         case .object(let name, let alive, _, let comment):
             return "Object \(name)\(alive ? "" : " (killed)")" + (comment.isEmpty ? "" : " · " + comment)
-        case .message(let to, let text, _): return "To \(to): \(text)"
+        case .message(let to, let text, _): return "To \(to): \(readable(text))"
         case .ack(let to, let id): return "Ack to \(to) #\(id)"
         case .reject(let to, let id): return "Reject to \(to) #\(id)"
         case .status(let s): return s
         case .other(let raw): return raw
         }
+    }
+
+    /// Decrypts "#E1" on-air encrypted message text when a group key is saved.
+    private func readable(_ text: String) -> String {
+        guard AirKeys.isEncryptedMessage(text) else { return text }
+        return "🔒 " + (keys.airKeys?.decryptMessage(text) ?? "(encrypted message)")
     }
 
     // MARK: Send
@@ -197,13 +208,23 @@ final class AprsStore: NSObject, ObservableObject {
         guard myAddress != nil else { notice = "Set your callsign in APRS settings first."; return }
         let to = peer.uppercased().trimmingCharacters(in: .whitespaces)
         guard !to.isEmpty, to.count <= 9, !text.isEmpty else { return }
+        var wireText = text
+        if let airKeys = keys.outgoingAirKeys {
+            guard let sealed = airKeys.encryptMessage(text) else {
+                notice = "Encrypted messages are limited to \(AirKeys.maxMessageBytes) bytes."
+                return
+            }
+            wireText = sealed
+        }
         nextMsgNumber = (nextMsgNumber % 999) + 1
         UserDefaults.standard.set(nextMsgNumber, forKey: "aprsNextMsgId")
-        var msg = Message(time: Date(), peer: to, outgoing: true, text: text,
+        var msg = Message(time: Date(), peer: to, outgoing: true,
+                          text: wireText == text ? text : "🔒 " + text,
                           msgId: String(nextMsgNumber), state: .sending)
+        msg.wireText = wireText
         msg.tries = 1
         messages.append(msg)
-        if !transmit(info: Aprs.message(to: to, text: text, id: msg.msgId)) {
+        if !transmit(info: Aprs.message(to: to, text: wireText, id: msg.msgId)) {
             messages[messages.count - 1].state = .failed
             notice = "Couldn't send: the current channel isn't allowed for transmit."
         }
@@ -224,7 +245,7 @@ final class AprsStore: NSObject, ObservableObject {
             }
             messages[i].tries += 1
             retryAt[m.id] = now.addingTimeInterval(Self.retryInterval)
-            transmit(info: Aprs.message(to: m.peer, text: m.text, id: m.msgId))
+            transmit(info: Aprs.message(to: m.peer, text: m.wireText ?? m.text, id: m.msgId))
         }
     }
 

@@ -22,6 +22,9 @@ struct SettingsView: View {
                 Section("Accessibility") {
                     Toggle("Sticky PTT", isOn: $radio.stickyPtt)
                 }
+                Section {
+                    NavigationLink("Encryption") { EncryptionSettingsView() }
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

@@ -15,6 +15,12 @@ public final class RadioSession {
         case firmwareMessage(String)
         /// An AX.25 frame the radio decoded (APRS and other packet traffic).
         case ax25([UInt8])
+        /// The link to the radio is now encrypted (true) or plaintext (false).
+        case linkEncrypted(Bool)
+        /// This phone's link key for the radio was refused, or the radio didn't answer.
+        case linkKeyRejected(radioName: String)
+        /// The radio requires an encrypted link but this phone has no key for it.
+        case linkKeyMissing(radioName: String)
     }
 
     /// The firmware version this code was written against (FirmwareUtils.PACKAGED_FIRMWARE_VER).
@@ -44,6 +50,33 @@ public final class RadioSession {
         self.onEvent = onEvent
     }
 
+    // MARK: Link encryption state
+
+    /// Returns this phone's 32-byte link key for a radio name, if it has one.
+    public var linkKeyFor: ((String) -> [UInt8]?)?
+    public private(set) var isLinkEncrypted = false
+    static let handshakeTimeout: Double = 3
+    #if canImport(CryptoKit)
+    private var linkCipher: LinkCipher?
+    #endif
+    private var handshake: (hello: Hello, key: [UInt8], nonce: [UInt8], startedAt: Double)?
+
+    /// Builds a wire frame, sealing it when the link is encrypted.
+    private func wireFrame(kissCommand: UInt8, payload: [UInt8]) -> [UInt8] {
+        #if canImport(CryptoKit)
+        if let cipher = linkCipher {
+            let sealed = cipher.seal([kissCommand] + payload)
+            return Kiss.encodeVendorFrame(command: HostCommand.encrypted.rawValue, payload: sealed)
+        }
+        #endif
+        return Kiss.encodeFrame(kissCommand: kissCommand, payload: payload)
+    }
+
+    private func wireVendor(_ command: HostCommand, _ payload: [UInt8]) -> [UInt8] {
+        let inner = Kiss.vendorInner(command: command.rawValue, payload: payload)
+        return wireFrame(kissCommand: inner[0], payload: Array(inner.dropFirst()))
+    }
+
     public var isReady: Bool { hello != nil }
     public var isPttRequested: Bool { desired.flags.contains(.pttRequested) }
     public var isTxAllowed: Bool { desired.flags.contains(.txAllowed) }
@@ -54,6 +87,8 @@ public final class RadioSession {
         encoder.reset()
         hello = nil
         lastDeviceState = nil
+        handshake = nil
+        setCipher(nil)
         window = 0
         pendingDesiredFrame = nil
         pendingPackets.removeAll()
@@ -64,23 +99,46 @@ public final class RadioSession {
 
     public func receive<C: Sequence>(_ bytes: C, now: Double) where C.Element == UInt8 {
         for frame in parser.feed(bytes) {
-            switch frame {
-            case .data(let ax25):
-                if isReady { onEvent(.ax25(ax25)) }
-            case .vendor(let command, let payload):
-                guard let cmd = DeviceCommand(rawValue: command) else { continue }
-                handle(cmd, payload, now: now)
-            }
+            dispatch(frame, now: now, encrypted: false)
         }
     }
 
-    private func handle(_ cmd: DeviceCommand, _ payload: [UInt8], now: Double) {
+    private func dispatch(_ frame: Kiss.Frame, now: Double, encrypted: Bool) {
+        // Once encrypted, only sealed frames count, except a plaintext HELLO
+        // (the radio restarted and the link must be re-keyed).
+        if isLinkEncrypted && !encrypted {
+            guard case let .vendor(cmd, _) = frame,
+                  cmd == DeviceCommand.hello.rawValue || cmd == DeviceCommand.encrypted.rawValue else { return }
+        }
+        switch frame {
+        case .data(let ax25):
+            if isReady { onEvent(.ax25(ax25)) }
+        case .vendor(let command, let payload):
+            guard let cmd = DeviceCommand(rawValue: command) else { return }
+            handle(cmd, payload, now: now, encrypted: encrypted)
+        }
+    }
+
+    private func handle(_ cmd: DeviceCommand, _ payload: [UInt8], now: Double, encrypted: Bool = false) {
         switch cmd {
         case .hello:
             guard let hello = Hello(payload) else { return }
+            if isLinkEncrypted && !encrypted {
+                setCipher(nil) // radio restarted
+            }
+            if !encrypted, beginHandshakeIfPossible(hello, now: now) { return }
             handleHello(hello, now: now)
-        case .encrypted, .linkHello, .linkKeyStatus:
-            onEvent(.linkEncryptionRequired)
+        case .encrypted:
+            #if canImport(CryptoKit)
+            guard !encrypted, let cipher = linkCipher, let inner = cipher.open(payload),
+                  let frame = Kiss.Parser.decode(inner) else { return }
+            if case .vendor(let c, _) = frame, c == DeviceCommand.encrypted.rawValue { return }
+            dispatch(frame, now: now, encrypted: true)
+            #endif
+        case .linkHello:
+            handleLinkHelloReply(payload, now: now)
+        case .linkKeyStatus:
+            break
         case .windowUpdate:
             guard let size = WindowUpdate.size(payload) else { return }
             window += Int(size)
@@ -135,8 +193,78 @@ public final class RadioSession {
         onEvent(.deviceState(state))
     }
 
+    // MARK: Link handshake
+
+    /// Starts a handshake if the radio has a key and this phone knows it.
+    /// Returns true when connection setup must wait for the handshake.
+    private func beginHandshakeIfPossible(_ hello: Hello, now: Double) -> Bool {
+        #if canImport(CryptoKit)
+        guard hello.firmware.hasLinkCrypto, hello.firmware.linkKeySet else { return false }
+        guard let key = linkKeyFor?(hello.name), key.count == LinkCrypto.keyLength else {
+            if hello.requiresLinkEncryption { onEvent(.linkKeyMissing(radioName: hello.name)) }
+            return hello.requiresLinkEncryption
+        }
+        window = Int(hello.firmware.windowSize)
+        pendingDesiredFrame = nil
+        pendingPackets.removeAll()
+        let nonce = LinkCrypto.randomBytes(LinkCrypto.nonceLength)
+        handshake = (hello, key, nonce, now)
+        // The handshake itself is always plaintext.
+        let frame = Kiss.encodeVendorFrame(command: HostCommand.linkHello.rawValue, payload: nonce)
+        window -= frame.count
+        send(frame)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private func handleLinkHelloReply(_ payload: [UInt8], now: Double) {
+        #if canImport(CryptoKit)
+        guard let h = handshake, payload.count == 1 + LinkCrypto.nonceLength + LinkCrypto.confirmLength else { return }
+        handshake = nil
+        switch LinkCrypto.Status(rawValue: payload[0]) {
+        case .noKey:
+            if h.hello.requiresLinkEncryption {
+                onEvent(.linkKeyRejected(radioName: h.hello.name))
+            } else {
+                handleHello(h.hello, now: now)
+            }
+        case .ok:
+            let deviceNonce = Array(payload[1...16])
+            let confirm = Array(payload[17...32])
+            if let keys = LinkCrypto.deriveSessionKeys(linkKey: h.key, hostNonce: h.nonce, deviceNonce: deviceNonce),
+               LinkCrypto.equal(confirm, keys.confirm) {
+                setCipher(LinkCipher(txKey: keys.hostToDevice, rxKey: keys.deviceToHost))
+                // The radio now re-sends HELLO encrypted; setup continues from there.
+            } else {
+                onEvent(.linkKeyRejected(radioName: h.hello.name))
+            }
+        default:
+            onEvent(.linkKeyRejected(radioName: h.hello.name))
+        }
+        #endif
+    }
+
+    #if canImport(CryptoKit)
+    private func setCipher(_ cipher: LinkCipher?) {
+        linkCipher = cipher
+        let now = cipher != nil
+        if now != isLinkEncrypted {
+            isLinkEncrypted = now
+            onEvent(.linkEncrypted(now))
+        }
+    }
+    #else
+    private func setCipher(_ cipher: Any?) {}
+    #endif
+
     /// Call about once a second; resends the desired state if the radio hasn't applied it.
     public func tick(now: Double) {
+        if let h = handshake, now - h.startedAt > RadioSession.handshakeTimeout {
+            handshake = nil
+            onEvent(.linkKeyRejected(radioName: h.hello.name))
+        }
         guard isReady, let device = lastDeviceState,
               device.appliedSequence < desired.sequence,
               now - lastSentAt >= RadioSession.resendAfter,
@@ -213,7 +341,7 @@ public final class RadioSession {
     public func sendTxAudio(_ block: ArraySlice<Int16>) {
         guard isReady, isPttRequested, block.count == Audio.frameSamples else { return }
         let adpcm = encoder.encodeBlock(block)
-        let frame = Kiss.encodeVendorFrame(command: HostCommand.txAudio.rawValue, payload: adpcm)
+        let frame = wireVendor(.txAudio, adpcm)
         guard pendingDesiredFrame == nil, window >= frame.count else { return }
         window -= frame.count
         send(frame)
@@ -235,10 +363,10 @@ public final class RadioSession {
             w.float(frequency)
             w.uint8(desired.bandwidth.rawValue)
             w.uint8(0) // no CTCSS on the APRS channel
-            wire = Kiss.encodeVendorFrame(command: HostCommand.txAx25.rawValue, payload: w.bytes + frame)
+            wire = wireVendor(.txAx25, w.bytes + frame)
         } else {
             guard isTxAllowed else { return false }
-            wire = Kiss.encodeFrame(kissCommand: Kiss.cmdData, payload: frame)
+            wire = wireFrame(kissCommand: Kiss.cmdData, payload: frame)
         }
         pendingPackets.append(wire)
         flushPendingPackets()
@@ -280,8 +408,7 @@ public final class RadioSession {
         guard isReady else { return }
         desired.sequence &+= 1
         lastSentAt = now
-        let frame = Kiss.encodeVendorFrame(command: HostCommand.desiredState.rawValue,
-                                           payload: desired.encode())
+        let frame = wireVendor(.desiredState, desired.encode())
         // Only the newest desired state matters; it waits for window credit if needed.
         pendingDesiredFrame = frame
         flushPendingDesired()

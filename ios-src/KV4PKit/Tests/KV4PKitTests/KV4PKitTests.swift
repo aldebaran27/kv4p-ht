@@ -1,5 +1,8 @@
 import XCTest
 @testable import KV4PKit
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 final class ImaAdpcmTests: XCTestCase {
     func testEncoderMatchesAndroid() {
@@ -344,3 +347,151 @@ final class Ax25AprsTests: XCTestCase {
         XCTAssertFalse(session.sendAx25([9], frequency: 162.55)) // not a ham frequency
     }
 }
+
+#if canImport(CryptoKit)
+/// Vectors from tools/crypto_vectors.py on the aes256-encryption branch, which the
+/// firmware and Android tests also assert.
+final class CryptoVectorTests: XCTestCase {
+    let linkKey = Array(UInt8(0)..<32)
+    let hostNonce = Array(UInt8(0x40)..<0x50)
+    let deviceNonce = Array(UInt8(0x80)..<0x90)
+    let inner: [UInt8] = [0x00] + Array("TEST-AX25".utf8)
+
+    func testLinkKeySchedule() throws {
+        let keys = try XCTUnwrap(LinkCrypto.deriveSessionKeys(linkKey: linkKey, hostNonce: hostNonce,
+                                                              deviceNonce: deviceNonce))
+        XCTAssertEqual(hex(keys.hostToDevice), "21edefd79f81338c7d052008a335ff343e0a5ac3e3aa9f597c7a0788954c0340")
+        XCTAssertEqual(hex(keys.deviceToHost), "6c8af383c7b5b44a5b0f4d3bdee75b26016a5f561df649bcedee0b350ed2f078")
+        XCTAssertEqual(hex(keys.confirm), "0ad9f8c62b08c384c71195e1fa918f23")
+    }
+
+    func testLinkSealAndOpen() throws {
+        let keys = try XCTUnwrap(LinkCrypto.deriveSessionKeys(linkKey: linkKey, hostNonce: hostNonce,
+                                                              deviceNonce: deviceNonce))
+        let host = LinkCipher(txKey: keys.hostToDevice, rxKey: keys.deviceToHost)
+        XCTAssertEqual(hex(host.seal(inner)),
+                       "01000000000000006a89392c8822da5fa9797c3923ce734bd49c4e672624c71fec1e")
+        let fromRadio = bytes("07000000000000001210c546cebf5c8bb73225708b986a747958263b279f407ec888")
+        XCTAssertEqual(host.open(fromRadio), inner)
+        XCTAssertNil(host.open(fromRadio), "replayed frame must be rejected")
+        var forged = fromRadio
+        forged[10] ^= 1
+        XCTAssertNil(LinkCipher(txKey: keys.hostToDevice, rxKey: keys.deviceToHost).open(forged))
+    }
+
+    func testAirVectors() throws {
+        let raw = Array(UInt8(0xA0)..<0xC0)
+        XCTAssertEqual(AirKeys.base64url(raw), "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8")
+        XCTAssertEqual(AirKeys.deriveGroupKey("oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8"), raw)
+        let keys = try XCTUnwrap(AirKeys(groupKey: raw))
+        XCTAssertEqual(hex(keys.messageEnc), "7a1baccae40a00f3314021a3f7be00d57bb1998f6731538a46227521ab5e66e7")
+        XCTAssertEqual(hex(keys.messageMac), "bf4267f0aac020d14d9fe3c81b6c11fb823a47ad290904a2d7c9f51e420412bd")
+        XCTAssertEqual(hex(keys.voice), "7b627abae08f8e9312ebb8eec8cda0e6b47401f6623eff95754d2bbfe9328642")
+        XCTAssertEqual(keys.fingerprint, "9636-5000")
+        let msg = keys.encryptMessage("Meet at 5", nonce: Array(UInt8(1)...8))
+        XCTAssertEqual(msg, "#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ")
+        XCTAssertEqual(keys.decryptMessage("#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ"), "Meet at 5")
+        XCTAssertNil(keys.decryptMessage("#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwR"))
+    }
+
+    func testPassphrase() {
+        XCTAssertEqual(AirKeys.deriveGroupKey("correct horse battery staple").map(hexBytes),
+                       "8461ced0fac608e10675198faafc1aa687c130eabfabfacdfe668eafb6ec2b74")
+    }
+
+    func testVoiceFrames() throws {
+        let keys = try XCTUnwrap(AirKeys(groupKey: Array(UInt8(0xA0)..<0xC0)))
+        let tx = FreeDvCipher(keys: keys)
+        let lead = tx.startTransmission(lead: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x70])
+        let frame: [UInt8] = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xD0]
+        let c1 = tx.encrypt(frame)
+        let c2 = tx.encrypt(frame)
+        XCTAssertEqual(hexBytes(c1), "5043af84377970")
+        XCTAssertEqual(hexBytes(c2), "282cffaf14f440")
+        let rx = FreeDvCipher(keys: keys)
+        XCTAssertNil(rx.decrypt(lead, now: 0))
+        XCTAssertEqual(rx.decrypt(c1, now: 0.04), frame)
+        XCTAssertEqual(rx.decrypt(c2, now: 0.08), frame)
+    }
+
+    /// Plays the radio's side of the handshake and checks the session ends up encrypted.
+    func testSessionHandshake() throws {
+        var sent: [[UInt8]] = []
+        var events: [RadioSession.Event] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { events.append($0) })
+        session.linkKeyFor = { _ in self.linkKey }
+        // Redacted HELLO from a radio that requires encryption and has a key (features 0x10 | 0x80).
+        var hello = sampleHello(windowSize: 4096, lastError: 3)
+        hello[16] = 0x10 | 0x80
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue, payload: hello), now: 0)
+        XCTAssertFalse(session.isReady)
+        var parser = Kiss.Parser()
+        guard case let .vendor(cmd, nonce) = try XCTUnwrap(parser.feed(try XCTUnwrap(sent.last)).first) else {
+            return XCTFail("expected LINK_HELLO")
+        }
+        XCTAssertEqual(cmd, HostCommand.linkHello.rawValue)
+        XCTAssertEqual(nonce.count, 16)
+
+        let keys = try XCTUnwrap(LinkCrypto.deriveSessionKeys(linkKey: linkKey, hostNonce: nonce,
+                                                              deviceNonce: deviceNonce))
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.linkHello.rawValue,
+                                               payload: [0] + deviceNonce + keys.confirm), now: 0.1)
+        XCTAssertTrue(session.isLinkEncrypted)
+        XCTAssertTrue(events.contains(.linkEncrypted(true)))
+
+        // The radio re-sends the real HELLO, sealed with its device-to-host key.
+        let radio = LinkCipher(txKey: keys.deviceToHost, rxKey: keys.hostToDevice)
+        hello[16] = 0x10 | 0x80
+        var full = sampleHello(windowSize: 4096)
+        full[16] = 0x10 | 0x80
+        let sealedHello = radio.seal(Kiss.vendorInner(command: DeviceCommand.hello.rawValue, payload: full))
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.encrypted.rawValue, payload: sealedHello), now: 0.2)
+        XCTAssertTrue(session.isReady)
+
+        // Everything the phone sends now is sealed, and the radio can open it.
+        guard case let .vendor(outCmd, sealed) = try XCTUnwrap(parser.feed(try XCTUnwrap(sent.last)).first) else {
+            return XCTFail("expected an encrypted frame")
+        }
+        XCTAssertEqual(outCmd, HostCommand.encrypted.rawValue)
+        let opened = try XCTUnwrap(radio.open(sealed))
+        guard case let .vendor(innerCmd, _) = try XCTUnwrap(Kiss.Parser.decode(opened)) else { return XCTFail() }
+        XCTAssertEqual(innerCmd, HostCommand.desiredState.rawValue)
+
+        // Plaintext frames other than HELLO are ignored on an encrypted link.
+        events.removeAll()
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.rxAudio.rawValue, payload: AdpcmVectors.block2), now: 0.3)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testWrongKeyIsRejected() throws {
+        var sent: [[UInt8]] = []
+        var events: [RadioSession.Event] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { events.append($0) })
+        session.linkKeyFor = { _ in Array(repeating: 7, count: 32) }
+        var hello = sampleHello(windowSize: 4096, lastError: 3)
+        hello[16] = 0x10 | 0x80
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue, payload: hello), now: 0)
+        var parser = Kiss.Parser()
+        guard case let .vendor(_, nonce) = try XCTUnwrap(parser.feed(try XCTUnwrap(sent.last)).first) else { return XCTFail() }
+        let real = try XCTUnwrap(LinkCrypto.deriveSessionKeys(linkKey: linkKey, hostNonce: nonce, deviceNonce: deviceNonce))
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.linkHello.rawValue,
+                                               payload: [0] + deviceNonce + real.confirm), now: 0.1)
+        XCTAssertFalse(session.isLinkEncrypted)
+        XCTAssertEqual(events.last, .linkKeyRejected(radioName: "kv4p-vhf-A1B2C3"))
+    }
+}
+
+func hex(_ key: SymmetricKey) -> String { key.withUnsafeBytes { hexBytes(Array($0)) } }
+func hex(_ b: [UInt8]) -> String { hexBytes(b) }
+func hexBytes(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }
+func bytes(_ hex: String) -> [UInt8] {
+    var out: [UInt8] = []
+    var i = hex.startIndex
+    while i < hex.endIndex {
+        let j = hex.index(i, offsetBy: 2)
+        out.append(UInt8(hex[i..<j], radix: 16)!)
+        i = j
+    }
+    return out
+}
+#endif

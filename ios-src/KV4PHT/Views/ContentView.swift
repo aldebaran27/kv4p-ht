@@ -31,6 +31,8 @@ struct ContentView: View {
 /// from a charger or power bank, not while it's plugged into a USB host.
 struct ConnectView: View {
     @EnvironmentObject var radio: RadioController
+    @EnvironmentObject var keys: KeyStore
+    @State private var showSettings = false
 
     var body: some View {
         List {
@@ -64,11 +66,17 @@ struct ConnectView: View {
             }
         }
         .navigationTitle("kv4p HT")
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio).environmentObject(keys) }
         .toolbar {
-            if radio.link == .scanning {
-                Button("Stop") { radio.stopScan() }
-            } else {
-                Button("Scan") { radio.startScan() }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if radio.link == .scanning {
+                    Button("Stop") { radio.stopScan() }
+                } else {
+                    Button("Scan") { radio.startScan() }
+                }
             }
         }
         .onAppear { if radio.link == .disconnected { radio.startScan() } }

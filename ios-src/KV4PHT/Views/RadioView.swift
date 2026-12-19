@@ -4,6 +4,7 @@ import SwiftUI
 struct RadioView: View {
     @EnvironmentObject var radio: RadioController
     @EnvironmentObject var store: MemoryStore
+    @EnvironmentObject var keys: KeyStore
     @State private var freqText = ""
     @State private var offset: Float = 0
     @State private var showSettings = false
@@ -59,7 +60,7 @@ struct RadioView: View {
                 Button("Tune") { tune() }
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio) }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio).environmentObject(keys) }
         .onAppear { freqText = String(format: "%.4f", radio.rxMHz) }
         .onChange(of: radio.rxMHz) { _, mhz in
             if !freqFocused { freqText = String(format: "%.4f", mhz) }
@@ -91,6 +92,13 @@ struct RadioView: View {
             Label(radio.audioRoute.isEmpty ? "Audio: phone" : "Audio: \(radio.audioRoute)",
                   systemImage: "headphones")
                 .font(.footnote).foregroundStyle(.secondary)
+            if radio.linkEncrypted {
+                Label("Encrypted link", systemImage: "lock.fill").font(.footnote).foregroundStyle(.green)
+            }
+            if keys.airEncryptionEnabled {
+                Label("On-air encryption on (digital modes)", systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
             if !radio.txAllowed {
                 Label("Receive only on this frequency", systemImage: "nosign")
                     .font(.footnote).foregroundStyle(.orange)

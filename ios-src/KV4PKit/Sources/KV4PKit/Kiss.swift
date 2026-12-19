@@ -26,6 +26,11 @@ public enum Kiss {
         return encodeFrame(kissCommand: cmdSetHardware, payload: inner)
     }
 
+    /// The unescaped frame body (type byte + data) of a vendor command, as sealed by link encryption.
+    public static func vendorInner(command: UInt8, payload: [UInt8]) -> [UInt8] {
+        [cmdSetHardware] + vendorPrefix + [protocolVersion, command] + payload
+    }
+
     public static func encodeFrame(kissCommand: UInt8, payload: [UInt8]) -> [UInt8] {
         var out: [UInt8] = [fend, kissCommand]
         out.reserveCapacity(payload.count + 4)
@@ -100,7 +105,7 @@ public enum Kiss {
             return frames
         }
 
-        static func decode(_ raw: [UInt8]) -> Frame? {
+        public static func decode(_ raw: [UInt8]) -> Frame? {
             guard let typeByte = raw.first else { return nil } // Empty: back-to-back FENDs.
             guard typeByte >> 4 == 0 else { return nil }       // Port 0 only.
             switch typeByte & 0x0F {
