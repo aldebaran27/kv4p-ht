@@ -243,3 +243,104 @@ final class MemoryTests: XCTestCase {
         XCTAssertTrue(parsed[1].skipDuringScan)
     }
 }
+
+final class Ax25AprsTests: XCTestCase {
+    func testAx25RoundTrip() throws {
+        let frame = Ax25Frame(destination: Ax25Address(call: "APKVPA"),
+                              source: try XCTUnwrap(Ax25Address("N0CALL-7")),
+                              path: [try XCTUnwrap(Ax25Address("WIDE1-1")), try XCTUnwrap(Ax25Address("WIDE2-1"))],
+                              info: Array("=hello".utf8))
+        let bytes = frame.encode()
+        XCTAssertEqual(Array(bytes[0..<7]), [0x82, 0xA0, 0x96, 0xAC, 0xA0, 0x82, 0xE0]) // APKVPA, C bit
+        XCTAssertEqual(bytes[13], 0x60 | (7 << 1))                                     // N0CALL-7, not last
+        XCTAssertEqual(bytes[27] & 0x01, 1)                                            // last address
+        XCTAssertEqual(Array(bytes[28...29]), [0x03, 0xF0])
+        let decoded = try XCTUnwrap(Ax25Frame(bytes))
+        XCTAssertEqual(decoded, frame)
+        XCTAssertEqual(decoded.tnc2, "N0CALL-7>APKVPA,WIDE1-1,WIDE2-1:=hello")
+    }
+
+    func testRepeatedDigipeaterShowsStar() throws {
+        var digi = try XCTUnwrap(Ax25Address("WIDE1"))
+        digi.repeated = true
+        let frame = Ax25Frame(destination: Ax25Address(call: "APRS"), source: Ax25Address(call: "K0ABC"),
+                              path: [digi], info: Array(">hi".utf8))
+        XCTAssertEqual(Ax25Frame(frame.encode())?.tnc2, "K0ABC>APRS,WIDE1*:>hi")
+    }
+
+    func testUncompressedPosition() {
+        guard case let .position(p, comment, messaging) = Aprs.decode(info: Array("!4903.50N/07201.75W-Test".utf8),
+                                                                      destination: "APRS") else {
+            return XCTFail("not a position")
+        }
+        XCTAssertEqual(p.latitude, 49.058333, accuracy: 0.00001)
+        XCTAssertEqual(p.longitude, -72.029167, accuracy: 0.00001)
+        XCTAssertEqual(p.symbolCode, "-")
+        XCTAssertEqual(comment, "Test")
+        XCTAssertFalse(messaging)
+    }
+
+    func testCompressedPositionFromSpec() {
+        guard case let .position(p, _, _) = Aprs.decode(info: Array("=/5L!!<*e7>7P[".utf8), destination: "APRS") else {
+            return XCTFail("not a position")
+        }
+        XCTAssertEqual(p.latitude, 49.5, accuracy: 0.0001)
+        XCTAssertEqual(p.longitude, -72.75, accuracy: 0.0001)
+        XCTAssertEqual(p.symbolCode, ">")
+    }
+
+    func testPositionReportRoundTrip() {
+        let me = AprsPosition(latitude: 39.7392, longitude: -104.9903, symbolTable: "/", symbolCode: "$")
+        let info = Aprs.positionReport(me, comment: "kv4p HT")
+        guard case let .position(p, comment, messaging) = Aprs.decode(info: info, destination: Aprs.tocall) else {
+            return XCTFail("not a position")
+        }
+        XCTAssertEqual(p.latitude, me.latitude, accuracy: 0.0001)
+        XCTAssertEqual(p.longitude, me.longitude, accuracy: 0.0001)
+        XCTAssertTrue(messaging)
+        XCTAssertEqual(comment, "kv4p HT")
+    }
+
+    func testMicE() {
+        guard case let .micE(p, speed, course, status, _) =
+                Aprs.decode(info: Array("`(_fn\"Oj/".utf8), destination: "S32U6T") else {
+            return XCTFail("not Mic-E")
+        }
+        XCTAssertEqual(p.latitude, 33 + 25.64 / 60, accuracy: 0.00001)
+        XCTAssertEqual(p.longitude, -(12 + 7.74 / 60), accuracy: 0.00001)
+        XCTAssertEqual(speed, 20)
+        XCTAssertEqual(course, 251)
+        XCTAssertEqual(p.symbolCode, "j")
+        XCTAssertEqual(status, "Returning")
+    }
+
+    func testMessagesAndAcks() {
+        XCTAssertEqual(String(decoding: Aprs.message(to: "n0call-7", text: "hi {there}", id: "12"), as: UTF8.self),
+                       ":N0CALL-7 :hi  there}{12")
+        XCTAssertEqual(Aprs.decode(info: Array(":N0CALL-7 :hello{42".utf8), destination: "APRS"),
+                       .message(addressee: "N0CALL-7", text: "hello", id: "42"))
+        XCTAssertEqual(Aprs.decode(info: Array(":N0CALL-7 :ack42".utf8), destination: "APRS"),
+                       .ack(addressee: "N0CALL-7", id: "42"))
+        XCTAssertEqual(Aprs.decode(info: Array(":N0CALL   :reply{AB}12".utf8), destination: "APRS"),
+                       .message(addressee: "N0CALL", text: "reply", id: "AB"))
+    }
+
+    func testSessionPassesAx25AndSendsWithOverride() throws {
+        var sent: [[UInt8]] = []
+        var events: [RadioSession.Event] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { events.append($0) })
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: sampleHello(windowSize: 4096)), now: 0)
+        session.receive(Kiss.encodeFrame(kissCommand: Kiss.cmdData, payload: [1, 2, 3]), now: 1)
+        XCTAssertTrue(events.contains(.ax25([1, 2, 3])))
+
+        XCTAssertTrue(session.sendAx25([9, 9], frequency: 144.39))
+        var parser = Kiss.Parser()
+        let last = try XCTUnwrap(parser.feed(try XCTUnwrap(sent.last)).first)
+        guard case let .vendor(cmd, payload) = last else { return XCTFail("expected vendor frame") }
+        XCTAssertEqual(cmd, HostCommand.txAx25.rawValue)
+        XCTAssertEqual(Array(payload[0..<4]), littleEndian(Float(144.39)))
+        XCTAssertEqual(Array(payload[6...]), [9, 9])
+        XCTAssertFalse(session.sendAx25([9], frequency: 162.55)) // not a ham frequency
+    }
+}

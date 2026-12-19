@@ -13,6 +13,8 @@ public final class RadioSession {
         case linkEncryptionRequired
         case radioModuleNotFound
         case firmwareMessage(String)
+        /// An AX.25 frame the radio decoded (APRS and other packet traffic).
+        case ax25([UInt8])
     }
 
     /// The firmware version this code was written against (FirmwareUtils.PACKAGED_FIRMWARE_VER).
@@ -31,6 +33,9 @@ public final class RadioSession {
     private var encoder = ImaAdpcm.Encoder()
     private var window: Int = 0
     private var pendingDesiredFrame: [UInt8]?
+    /// AX.25 frames waiting for flow-control credit (the firmware queues two at most).
+    private var pendingPackets: [[UInt8]] = []
+    static let maxPendingPackets = 4
     private var lastSentAt: Double = 0
     private var resends = 0
 
@@ -51,6 +56,7 @@ public final class RadioSession {
         lastDeviceState = nil
         window = 0
         pendingDesiredFrame = nil
+        pendingPackets.removeAll()
         resends = 0
     }
 
@@ -58,9 +64,13 @@ public final class RadioSession {
 
     public func receive<C: Sequence>(_ bytes: C, now: Double) where C.Element == UInt8 {
         for frame in parser.feed(bytes) {
-            guard case let .vendor(command, payload) = frame,
-                  let cmd = DeviceCommand(rawValue: command) else { continue } // AX.25: not yet
-            handle(cmd, payload, now: now)
+            switch frame {
+            case .data(let ax25):
+                if isReady { onEvent(.ax25(ax25)) }
+            case .vendor(let command, let payload):
+                guard let cmd = DeviceCommand(rawValue: command) else { continue }
+                handle(cmd, payload, now: now)
+            }
         }
     }
 
@@ -75,6 +85,7 @@ public final class RadioSession {
             guard let size = WindowUpdate.size(payload) else { return }
             window += Int(size)
             flushPendingDesired()
+            flushPendingPackets()
         case .deviceState:
             guard let state = DeviceState(payload[...]) else { return }
             handleDeviceState(state)
@@ -208,6 +219,40 @@ public final class RadioSession {
         send(frame)
     }
 
+    // MARK: Packets
+
+    /// Queues an AX.25 frame (no FCS) for transmission. With `frequency`, the
+    /// radio switches to it just for this packet, then returns to the channel.
+    /// Returns false if not connected, the frequency isn't allowed, or the queue is full.
+    @discardableResult
+    public func sendAx25(_ frame: [UInt8], frequency: Float? = nil) -> Bool {
+        guard isReady, frame.count <= Kv4pLimits.ax25MaxLength,
+              pendingPackets.count < RadioSession.maxPendingPackets else { return false }
+        let wire: [UInt8]
+        if let frequency {
+            guard bandPlan.allowsTx(frequency) else { return false }
+            var w = ByteWriter()
+            w.float(frequency)
+            w.uint8(desired.bandwidth.rawValue)
+            w.uint8(0) // no CTCSS on the APRS channel
+            wire = Kiss.encodeVendorFrame(command: HostCommand.txAx25.rawValue, payload: w.bytes + frame)
+        } else {
+            guard isTxAllowed else { return false }
+            wire = Kiss.encodeFrame(kissCommand: Kiss.cmdData, payload: frame)
+        }
+        pendingPackets.append(wire)
+        flushPendingPackets()
+        return true
+    }
+
+    private func flushPendingPackets() {
+        while pendingDesiredFrame == nil, let next = pendingPackets.first, window >= next.count {
+            pendingPackets.removeFirst()
+            window -= next.count
+            send(next)
+        }
+    }
+
     // MARK: Desired state
 
     private func change(now: Double, _ mutate: (inout HostDesiredState) -> Void) {
@@ -247,5 +292,6 @@ public final class RadioSession {
         pendingDesiredFrame = nil
         window -= frame.count
         send(frame)
+        flushPendingPackets()
     }
 }

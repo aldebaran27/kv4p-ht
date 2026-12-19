@@ -81,7 +81,10 @@ final class RadioController: ObservableObject {
 
     var isConnected: Bool { if case .connected = link { return true } else { return false } }
 
-    init() {
+    private let aprs: AprsStore
+
+    init(aprs: AprsStore) {
+        self.aprs = aprs
         ble.onStateChange = { [weak self] state in self?.bleStateChanged(state) }
         ble.onDiscovered = { [weak self] radios in self?.nearbyRadios = radios }
         ble.onBytes = { [weak self] bytes in
@@ -91,6 +94,12 @@ final class RadioController: ObservableObject {
         audio.onTxBlock = { [weak self] block in self?.session.sendTxAudio(block) }
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
+        aprs.sendFrame = { [weak self] frame, frequency in
+            guard let self, self.isConnected else { return false }
+            if frequency != nil && self.isMemoryScanning { return false } // like Android: no beacons mid-scan
+            if self.pttActive { return false }
+            return self.session.sendAx25(frame, frequency: frequency)
+        }
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -151,6 +160,8 @@ final class RadioController: ObservableObject {
             link = .problem("The radio's RF module didn't respond. Check the hardware.")
         case .firmwareMessage:
             break
+        case .ax25(let bytes):
+            aprs.receive(bytes)
         }
     }
 

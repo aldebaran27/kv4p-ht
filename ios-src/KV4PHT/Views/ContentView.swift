@@ -11,6 +11,8 @@ struct ContentView: View {
                         .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
                     NavigationStack { MemoriesView() }
                         .tabItem { Label("Memories", systemImage: "list.bullet") }
+                    NavigationStack { AprsView() }
+                        .tabItem { Label("APRS", systemImage: "location.north.line") }
                 }
             } else {
                 NavigationStack { ConnectView() }

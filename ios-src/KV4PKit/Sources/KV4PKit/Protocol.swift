@@ -215,6 +215,11 @@ public struct Hello: Equatable {
     }
 }
 
+public enum Kv4pLimits {
+    /// Largest AX.25 frame the firmware takes (10 addresses, control, PID, 256 info bytes).
+    public static let ax25MaxLength = 10 * 7 + 2 + 256
+}
+
 public enum WindowUpdate {
     public static func size(_ payload: [UInt8]) -> UInt32? {
         guard payload.count == 4 else { return nil }
