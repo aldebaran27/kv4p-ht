@@ -46,6 +46,7 @@ public class AppSetting {
     public static final String SETTING_EXTENDED_TX_RANGE = "extendedTxRange";
     public static final String SETTING_CALLSIGN = "callsign";
     public static final String SETTING_STICKY_PTT = "stickyPTT";
+    public static final String SETTING_HEADSET_BUTTON_PTT = "headsetButtonPtt";
     public static final String SETTING_DIGIPEAT_PACKETS = "digipeatPackets";
     public static final String SETTING_APRS_IGATE = "aprsIgate";
     public static final String SETTING_APRS_IS_DISPLAY = "aprsIsDisplay";

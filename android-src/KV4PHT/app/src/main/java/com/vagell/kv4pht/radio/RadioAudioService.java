@@ -315,6 +315,8 @@ public class RadioAudioService extends Service {
     private final ConnectionController connectionController =
         new ConnectionController(handler, CONNECT_RETRY_PERIOD_MS, this::reconcileConnections);
     private boolean radioMissingNotified = false;
+    private final HeadsetButtonPtt headsetButtonPtt =
+        new HeadsetButtonPtt(this, handler, this::toggleHeadsetPtt);
     private Runnable txTimeoutHandler;
     private LiveData<List<ChannelMemory>> channelMemoriesLiveData = null;
     private ScheduledExecutorService aprsExecutor;
@@ -997,6 +999,7 @@ public class RadioAudioService extends Service {
             connectionStoreExecutor.shutdownNow();
             connectionStoreExecutor = null;
         }
+        headsetButtonPtt.release();
         tryToStopRadioModule();
         connectionController.stop();
         if (aprsIsClient != null) {
@@ -1313,6 +1316,34 @@ public class RadioAudioService extends Service {
             Optional.ofNullable(audioTrack).ifPresent(t -> t.setVolume(0.0f));
             radioModule.pttUp();
             callbacks.txEnded();
+        }
+    }
+
+    /** Turns the headset play/pause button into a PTT toggle while the service runs. */
+    public void setHeadsetButtonPtt(boolean enabled) {
+        headsetButtonPtt.setEnabled(enabled);
+    }
+
+    /** Press once to start transmitting, press again to stop. Runs on the main handler. */
+    private void toggleHeadsetPtt() {
+        if (getMode() == RadioMode.TX) {
+            if (physicalPttOwned) {
+                return; // The radio's own PTT button is held; let its release end TX.
+            }
+            endPtt();
+            callbacks.forcedPttEnd();
+            return;
+        }
+        if (getMode() == RadioMode.SCAN) {
+            setScanning(false, true);
+        }
+        if (getMode() != RadioMode.RX || !isTxAllowed()) {
+            Log.w(TAG, "Headset PTT ignored; transmit not allowed in mode " + getMode());
+            return;
+        }
+        startPtt();
+        if (getMode() == RadioMode.TX) {
+            callbacks.forcedPttStart();
         }
     }
 

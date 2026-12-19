@@ -553,7 +553,8 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void forcedPttStart() { // When user pushes physical PTT.
+                public void forcedPttStart() { // Physical PTT or headset button.
+                    setScanningUi(false);
                     startPttUi(false);
                 }
 
@@ -975,6 +976,8 @@ public class MainActivity extends AppCompatActivity {
             radioAudioService.setPhysicalButtonAssignments(
                 settings.getOrDefault(PhysicalButtonSetting.BUTTON_1, PhysicalButtonSetting.PTT),
                 settings.getOrDefault(PhysicalButtonSetting.BUTTON_2, PhysicalButtonSetting.PTT));
+            radioAudioService.setHeadsetButtonPtt(Boolean.parseBoolean(settings.getOrDefault(
+                AppSetting.SETTING_HEADSET_BUTTON_PTT, DEFAULT_BOOLEAN_FALSE)));
         }
     }
 
