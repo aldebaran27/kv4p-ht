@@ -4,21 +4,24 @@ struct ContentView: View {
     @EnvironmentObject var radio: RadioController
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if radio.isConnected {
-                    RadioView()
-                } else {
-                    ConnectView()
+        Group {
+            if radio.isConnected {
+                TabView {
+                    NavigationStack { RadioView() }
+                        .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
+                    NavigationStack { MemoriesView() }
+                        .tabItem { Label("Memories", systemImage: "list.bullet") }
                 }
+            } else {
+                NavigationStack { ConnectView() }
             }
-            .alert("kv4p HT", isPresented: Binding(get: { radio.notice != nil },
+        }
+        .alert("kv4p HT", isPresented: Binding(get: { radio.notice != nil },
                                                   set: { if !$0 { radio.notice = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(radio.notice ?? "")
             }
-        }
     }
 }
 

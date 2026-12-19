@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RadioView: View {
     @EnvironmentObject var radio: RadioController
+    @EnvironmentObject var store: MemoryStore
     @State private var freqText = ""
     @State private var offset: Float = 0
     @State private var showSettings = false
@@ -60,6 +61,9 @@ struct RadioView: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(radio) }
         .onAppear { freqText = String(format: "%.4f", radio.rxMHz) }
+        .onChange(of: radio.rxMHz) { _, mhz in
+            if !freqFocused { freqText = String(format: "%.4f", mhz) }
+        }
     }
 
     private var display: some View {
@@ -72,6 +76,12 @@ struct RadioView: View {
                 Text(radio.isTransmitting ? "TX" : (radio.isSquelched ? "" : "RX"))
                     .font(.headline)
                     .foregroundStyle(radio.isTransmitting ? .red : .green)
+            }
+            if radio.isMemoryScanning {
+                Label("Scanning \(store.memory(radio.activeMemoryId)?.name ?? "")", systemImage: "dot.radiowaves.right")
+                    .font(.subheadline).foregroundStyle(Color.accentColor)
+            } else if let m = store.memory(radio.activeMemoryId), !m.name.isEmpty {
+                Text(m.name).font(.headline)
             }
             if radio.txMHz != radio.rxMHz {
                 Text(String(format: "TX %.4f MHz", radio.txMHz))

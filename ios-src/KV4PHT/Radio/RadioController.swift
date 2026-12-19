@@ -53,6 +53,13 @@ final class RadioController: ObservableObject {
         }
     }
 
+    // Memories and scanning
+    @Published private(set) var activeMemoryId: Int32?
+    @Published private(set) var isMemoryScanning = false
+    private var scanList: [ChannelMemory] = []
+    private var scanBaseSquelch: UInt8?
+    private var scanAdvance: Task<Void, Never>?
+
     @Published private(set) var audioRoute = ""
     /// True while this app has asked the radio to transmit.
     @Published private(set) var pttActive = false
@@ -100,6 +107,7 @@ final class RadioController: ObservableObject {
     func connect(_ radio: BLETransport.Discovered) { ble.connect(radio.id) }
 
     func disconnect() {
+        stopMemoryScan()
         endPtt()
         ble.disconnect()
         session.reset()
@@ -132,6 +140,7 @@ final class RadioController: ObservableObject {
             audio.start(useHeadsetMic: useHeadsetMic)
         case .deviceState(let state):
             applyRadioState(state)
+            scanStep(state)
         case .rxAudio(let pcm):
             audio.play(pcm)
         case .linkEncryptionRequired:
@@ -150,6 +159,7 @@ final class RadioController: ObservableObject {
         defer { applyingRadioState = false }
         rxMHz = s.freqRx
         txMHz = s.freqTx
+        activeMemoryId = session.desired.memoryId >= 0 ? session.desired.memoryId : nil
         isTransmitting = s.isTransmitting
         isSquelched = s.isSquelched
         sMeter = SMeter.value(rssi: s.rssi)
@@ -168,10 +178,70 @@ final class RadioController: ObservableObject {
 
     /// Tunes to `rx`, with a repeater offset in MHz (0 for simplex).
     func tune(rx: Float, offset: Float) {
+        stopMemoryScan()
         session.tune(rxMHz: rx, txMHz: offset == 0 ? nil : rx + offset, now: now)
         txAllowed = session.isTxAllowed
         if !txAllowed {
             notice = String(format: "%.4f MHz is outside the transmit band; receive only.", rx + offset)
+        }
+    }
+
+    func tune(memory: ChannelMemory) {
+        stopMemoryScan()
+        session.tune(memory: memory, now: now)
+        activeMemoryId = memory.id
+        txAllowed = session.isTxAllowed
+    }
+
+    // MARK: Memory scan
+
+    /// Scans `memories` in order, pausing on any channel whose squelch opens.
+    func startMemoryScan(_ memories: [ChannelMemory]) {
+        guard isConnected, !memories.isEmpty else { return }
+        if pttActive { endPtt() }
+        scanList = memories
+        scanBaseSquelch = session.desired.squelch
+        isMemoryScanning = true
+        advanceScan()
+    }
+
+    func stopMemoryScan() {
+        guard isMemoryScanning else { return }
+        isMemoryScanning = false
+        scanAdvance?.cancel()
+        scanAdvance = nil
+        if let base = scanBaseSquelch { session.setSquelch(base, now: now) }
+        scanBaseSquelch = nil
+    }
+
+    private func advanceScan() {
+        scanAdvance = nil
+        guard isMemoryScanning else { return }
+        guard let next = MemoryScanner.next(after: activeMemoryId, in: scanList,
+                                            tunable: session.tunableRange) else {
+            stopMemoryScan()
+            notice = "Every channel in this list is skipped or out of the radio's range."
+            return
+        }
+        let base = scanBaseSquelch ?? 0
+        session.tune(memory: next, squelch: base > 0 ? base : MemoryScanner.defaultScanSquelch, now: now)
+        activeMemoryId = next.id
+    }
+
+    /// Moves on when the current channel has stayed quiet; holds while it's busy.
+    private func scanStep(_ state: DeviceState) {
+        guard isMemoryScanning else { return }
+        guard state.appliedSequence >= session.desired.sequence else { return } // not tuned yet
+        if state.isSquelched {
+            guard scanAdvance == nil else { return }
+            scanAdvance = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(MemoryScanner.squelchedAdvanceDelay * 1e9))
+                guard !Task.isCancelled else { return }
+                self?.advanceScan()
+            }
+        } else {
+            scanAdvance?.cancel()
+            scanAdvance = nil
         }
     }
 
@@ -196,6 +266,7 @@ final class RadioController: ObservableObject {
 
     private func beginPtt() {
         guard isConnected else { return }
+        stopMemoryScan()
         guard session.pttDown(now: now) else {
             notice = "Can't transmit on this frequency."
             return

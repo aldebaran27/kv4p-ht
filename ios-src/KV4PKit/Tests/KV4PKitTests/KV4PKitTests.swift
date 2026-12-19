@@ -194,3 +194,52 @@ extension HostDesiredState {
         }
     }
 }
+
+final class MemoryTests: XCTestCase {
+    let list = [
+        ChannelMemory(id: 1, name: "A", frequency: 146.52),
+        ChannelMemory(id: 2, name: "B", frequency: 147.00, offset: .up, skipDuringScan: true),
+        ChannelMemory(id: 3, name: "C", frequency: 446.00),     // outside a VHF radio
+        ChannelMemory(id: 4, name: "D", frequency: 145.33, offset: .down),
+    ]
+
+    func testScannerSkipsAndWraps() {
+        let vhf = 134.0...174.0
+        XCTAssertEqual(MemoryScanner.next(after: nil, in: list, tunable: vhf)?.id, 1)
+        XCTAssertEqual(MemoryScanner.next(after: 1, in: list, tunable: vhf)?.id, 4)
+        XCTAssertEqual(MemoryScanner.next(after: 4, in: list, tunable: vhf)?.id, 1)
+        XCTAssertNil(MemoryScanner.next(after: 1, in: [list[1]], tunable: vhf))
+    }
+
+    func testOffsets() {
+        XCTAssertEqual(list[1].txFrequency, 147.6, accuracy: 0.0001)
+        XCTAssertEqual(list[3].txFrequency, 144.73, accuracy: 0.0001)
+    }
+
+    func testCsvRoundTrip() {
+        var withTones = list
+        withTones[0].txTone = 12   // 100.0
+        withTones[0].rxTone = 12
+        withTones[3].txTone = 8    // 88.5
+        withTones[3].group = "Club, North"
+        let parsed = MemoryCSV.parse(MemoryCSV.export(withTones), firstId: 1)
+        XCTAssertEqual(parsed, withTones)
+    }
+
+    func testChirpImport() {
+        let csv = """
+        Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,Mode,Skip,Comment
+        0,W0ABC,146.940000,-,0.600000,Tone,103.5,88.5,023,FM,,Denver
+        1,Simplex,146.520000,,0.000000,,88.5,88.5,023,FM,S,
+        """
+        let parsed = MemoryCSV.parse(csv, firstId: 10)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed[0].id, 10)
+        XCTAssertEqual(parsed[0].offset, .down)
+        XCTAssertEqual(parsed[0].offsetKhz, 600)
+        XCTAssertEqual(Tones.name(parsed[0].txTone), "103.5")
+        XCTAssertEqual(parsed[0].rxTone, 0)
+        XCTAssertEqual(parsed[0].group, "Denver")
+        XCTAssertTrue(parsed[1].skipDuringScan)
+    }
+}

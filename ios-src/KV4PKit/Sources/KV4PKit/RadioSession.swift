@@ -146,6 +146,26 @@ public final class RadioSession {
         }
     }
 
+    /// Tunes to a saved channel in one update: frequencies, offset and tones,
+    /// plus an optional squelch override (used while scanning).
+    public func tune(memory: ChannelMemory, squelch: UInt8? = nil, now: Double) {
+        change(now: now) {
+            $0.freqRx = Float(memory.frequency)
+            $0.freqTx = Float(memory.txFrequency)
+            $0.ctcssTx = memory.txTone
+            $0.ctcssRx = memory.rxTone
+            $0.memoryId = memory.id
+            if let squelch { $0.squelch = min(squelch, 8) }
+            $0.flags.insert(.radioConfigValid)
+        }
+    }
+
+    /// The radio's tunable range in MHz, from its HELLO.
+    public var tunableRange: ClosedRange<Double> {
+        guard let fw = hello?.firmware, fw.maxFreq > fw.minFreq else { return 0...0 }
+        return Double(fw.minFreq)...Double(fw.maxFreq)
+    }
+
     public func setTones(tx: UInt8, rx: UInt8, now: Double) {
         change(now: now) { $0.ctcssTx = tx; $0.ctcssRx = rx; $0.flags.insert(.radioConfigValid) }
     }
