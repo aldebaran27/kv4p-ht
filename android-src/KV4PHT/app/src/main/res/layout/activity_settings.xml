@@ -233,6 +233,16 @@
                     android:trackTintMode="add"/>
 
                 <Switch
+                    android:id="@+id/headsetButtonPttSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/headset_button_ptt"
+                    android:textSize="18dp"
+                    android:textColor="@color/primary"
+                    android:layout_marginTop="8dp"
+                    android:trackTintMode="add"/>
+
+                <Switch
                     android:id="@+id/noAnimationsSwitch"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
