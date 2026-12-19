@@ -6,6 +6,12 @@ The KV4P-HT protocol defines the communication interface between the microcontro
 
 ## Protocol Changelog
 
+### Unreleased (FW: 19)
+
+* Added optional AES-256-GCM link encryption per session (USB, Bluetooth Classic and BLE). See [Link Encryption](#link-encryption). New commands `COMMAND_HOST_LINK_HELLO` / `COMMAND_LINK_HELLO` (`0x10`), `COMMAND_HOST_ENCRYPTED` / `COMMAND_ENCRYPTED` (`0x11`) and `COMMAND_HOST_SET_LINK_KEY` / `COMMAND_LINK_KEY_STATUS` (`0x12`). These reuse the IDs freed by the removal of `COMMAND_DEVICE_IDENTITY` and `FEATURE_HAS_DEVICE_IDENTITY` in this firmware version.
+* HELLO features: `FEATURE_HAS_LINK_CRYPTO` (`1 << 4`) and `FEATURE_LINK_KEY_SET` (`1 << 7`). Hosts that ignore them keep working unencrypted unless the radio is set to require encryption on Bluetooth.
+* New `DeviceState.lastError` value `DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED` (`3`), sent only in a redacted HELLO.
+
 ### v2.1.0.1 (FW: 19)
 
 * Firmware disables BLE KISS advertising and rejects new BLE connections once a USB host starts talking. USB takes precedence over BLE; switching back to BLE requires a power cycle (unplug/replug), consistent with the one-active-radio policy. Developer builds can compile with `-DKV4P_ALLOW_BLE_WITH_USB=1` to keep BLE enabled alongside USB (see `microcontroller-src/README.md`).
@@ -114,6 +120,9 @@ Audio command ID `0x07` was used by the historical Opus voice stream. Current fi
 | `0x0D`       | `COMMAND_HOST_DESIRED_STATE` | Desired radio/control state snapshot                     |
 | `0x0E`       | `COMMAND_HOST_TX_DIGITAL` | Receive one 7-byte Codec2 1300 frame for FreeDV 2400B    |
 | `0x0F`       | `COMMAND_HOST_TX_AX25` | Queue an AX.25 job with temporary TX configuration |
+| `0x10`       | `COMMAND_HOST_LINK_HELLO` | Start link encryption: `hostNonce[16]` (always plaintext) |
+| `0x11`       | `COMMAND_HOST_ENCRYPTED` | An encrypted inner frame (see [Link Encryption](#link-encryption)) |
+| `0x12`       | `COMMAND_HOST_SET_LINK_KEY` | Set, update or clear the link key (USB or encrypted sessions only) |
 
 `COMMAND_HOST_TX_AX25` payload is packed as `float freqTx`, `uint8 bw`, `uint8 ctcssTx`, then
 the AX.25 bytes. Before CSMA, firmware temporarily tunes both RX and TX to the target frequency,
@@ -144,6 +153,9 @@ Audio command ID `0x07` was used by the historical Opus voice stream. Current fi
 | `0x09`       | `COMMAND_WINDOW_UPDATE` | Updates available receive window            |
 | `0x0B`       | `COMMAND_DEVICE_STATE`  | Applied radio/control state snapshot         |
 | `0x0E`       | `COMMAND_RX_DIGITAL`    | Sends one demodulated 7-byte Codec2 1300 frame |
+| `0x10`       | `COMMAND_LINK_HELLO`    | Handshake reply: `status, deviceNonce[16], confirm[16]` (always plaintext) |
+| `0x11`       | `COMMAND_ENCRYPTED`     | An encrypted inner frame                     |
+| `0x12`       | `COMMAND_LINK_KEY_STATUS` | Reply to `COMMAND_HOST_SET_LINK_KEY`: `status, keySet, flags` |
 
 ## Command Parameters
 
@@ -166,8 +178,10 @@ typedef struct version Version;
 #define FEATURE_HAS_PHY_PTT (1 << 1)
 #define FEATURE_HAS_ESP32_AFSK (1 << 2)
 #define FEATURE_HAS_FREEDV_2400B (1 << 3)
+#define FEATURE_HAS_LINK_CRYPTO (1 << 4)
 #define FEATURE_HAS_NVS_STATUS (1 << 5)
 #define FEATURE_NVS_MISSING    (1 << 6)
+#define FEATURE_LINK_KEY_SET   (1 << 7)
 
 struct hello {
   Version     version;
@@ -271,6 +285,67 @@ struct window_update {
 typedef struct window_update WindowUpdate;
 ```
 
+## Link Encryption
+
+Any session can switch to AES-256-GCM encryption. Once it does, every KISS frame in both directions (voice, AX.25, control, state, debug, window updates) travels inside an encrypted vendor frame. `tools/crypto_vectors.py` is the reference implementation; firmware and Android tests check its vectors.
+
+### Keys
+
+The radio holds one 256-bit link key in NVS namespace `link`. The Android app generates it at random and sends it with `COMMAND_HOST_SET_LINK_KEY`, which firmware accepts only from the USB session or from a session that is already encrypted (so a key can never be set or removed over a plaintext Bluetooth link):
+
+```c
+// COMMAND_HOST_SET_LINK_KEY
+uint8_t op;      // 0 = clear, 1 = set (key follows), 2 = update flags only
+uint8_t flags;   // bit 0: require encryption on Bluetooth Classic and BLE
+uint8_t key[32]; // only for op 1
+
+// COMMAND_LINK_KEY_STATUS
+uint8_t status;  // 0 ok, 2 refused, 3 storage error
+uint8_t keySet;  // the radio's key state after the request
+uint8_t flags;
+```
+
+### Handshake
+
+Sent in plaintext, any time, on any session. A new handshake replaces the session's previous keys.
+
+1. Host → `COMMAND_HOST_LINK_HELLO`: 16 random bytes `hostNonce`.
+2. Device → `COMMAND_LINK_HELLO`: `status` (0 ok, 1 no key), 16 random bytes `deviceNonce`, and 16 bytes `confirm`.
+3. Both sides derive keys:
+
+   ```
+   okm     = HKDF-SHA256(ikm = linkKey, salt = hostNonce || deviceNonce, info = "kv4p link v1", L = 96)
+   h2d     = okm[0:32]    // host -> device
+   d2h     = okm[32:64]   // device -> host
+   confirm = HMAC-SHA256(okm[64:96], "kv4p device confirm v1")[0:16]
+   ```
+
+4. The host checks `confirm` in constant time. The device sends the window ack for the handshake frame, then re-sends `COMMAND_HELLO`, both already encrypted. The encrypted HELLO carries the real device state.
+
+### Encrypted frames
+
+```
+inner  = the unescaped KISS frame: KISS command byte + payload
+          (for vendor frames: 0x06 "KV4P" 0x01 kv4pCommand params...)
+nonce  = 00 00 00 00 || seq (u64 little-endian)
+outer  = KISS SETHARDWARE vendor frame, command 0x11, payload:
+          seq (u64 LE) || AES-256-GCM(key, nonce, inner, aad = empty) || tag[16]
+```
+
+`seq` starts at 1 per direction and session. Receivers keep a 64-frame anti-replay window, because the Android host may write frames slightly out of encryption order (voice waits for flow-control credit while state updates go ahead). Frames that fail authentication are dropped but still acknowledged for flow control. Flow control counts the encoded outer frame.
+
+### Policy
+
+* USB always accepts plaintext, so a radio can always be recovered or re-keyed with a cable. If a plaintext frame arrives on an encrypted USB session, firmware assumes the host restarted and falls back to plaintext.
+* With the "require on Bluetooth" flag set, Bluetooth Classic and BLE sessions drop every plaintext frame except `COMMAND_HOST_LINK_HELLO`, and send nothing in plaintext except `COMMAND_HELLO`, `COMMAND_LINK_HELLO`, `COMMAND_LINK_KEY_STATUS` and `COMMAND_WINDOW_UPDATE`. Their plaintext HELLO is redacted: all device state is zero except `radioModuleStatus`, and `lastError` is `DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED`. The device name stays so the host can find its key.
+* Without that flag, encryption is opportunistic: a host that has the key uses it, and other KISS clients keep working in plaintext.
+
+### Notes
+
+* One link key per radio: provisioning from a second phone replaces the first phone's key.
+* The link key is stored unencrypted in the ESP32's NVS flash. Someone with physical access to the board can read it. Enable ESP32 flash encryption if that matters.
+* Link encryption protects the phone-to-radio hop only. What the radio transmits on air is unchanged. The Android app's separate on-air option encrypts FreeDV voice and APRS messages before they reach the radio.
+
 ## Flow Control
 
 A window-based flow control mechanism, inspired by HTTP/2, is used to regulate the amount of data sent from Android to the ESP32:
@@ -279,6 +354,7 @@ A window-based flow control mechanism, inspired by HTTP/2, is used to regulate t
 
    * The ESP32 sends a "desired" initial window size in the `COMMAND_HELLO` payload.
    * This typically matches the size of its internal USB receive buffer.
+   * Window accounting always uses the encoded frame as sent on the wire, including encrypted frames.
 
 2. **Window Consumption**:
 

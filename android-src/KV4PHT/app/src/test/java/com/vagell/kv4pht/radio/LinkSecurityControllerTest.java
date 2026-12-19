@@ -244,6 +244,7 @@ public class LinkSecurityControllerTest {
     @Test
     public void turningEncryptionOffClearsTheRadioKey() {
         host.usb = true;
+        controller.setSettings(false, false);
         store.putLinkKey(NAME, LinkCrypto.randomBytes(32));
         controller.onHello(1, hello(true, false, 0), false);  // radio already lost its key: local key dropped
         assertNull(store.getLinkKey(NAME));
@@ -290,6 +291,22 @@ public class LinkSecurityControllerTest {
         assertTrue(controller.onHello(2, hello(true, true, 0), false));
         assertFalse(controller.isEncrypted());
         assertEquals(Protocol.SndCommand.COMMAND_HOST_LINK_HELLO.getValue(), lastSentFrame()[6] & 0xFF);
+    }
+
+    @Test
+    public void nothingIsClearedOrProvisionedBeforeSettingsArrive() {
+        host.usb = true;
+        byte[] key = LinkCrypto.randomBytes(32);
+        store.putLinkKey(NAME, key);
+        controller.onHello(1, hello(true, true, 0), false);
+        answerHello(key);
+        controller.onHello(2, hello(true, true, 0), true);
+        sent.clear();
+        controller.onConnected();
+        assertTrue(sent.isEmpty());  // defaults ("off") must not clear the radio's key
+        controller.setSettings(true, false);
+        assertEquals(1, sent.size());  // first settings: flags synced over the encrypted link
+        assertNotNull(store.getLinkKey(NAME));
     }
 
     @Test

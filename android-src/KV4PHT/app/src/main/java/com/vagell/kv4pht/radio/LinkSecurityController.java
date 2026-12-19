@@ -84,6 +84,9 @@ final class LinkSecurityController {
 
     private final SecretStore store;
     private final Host host;
+    // Nothing is provisioned or cleared until the saved settings arrive: acting on
+    // the defaults could wipe the radio's key if the radio connects first.
+    private boolean settingsApplied = false;
     private boolean enabled = false;
     private boolean requireBluetooth = false;
     private boolean encrypted = false;
@@ -110,7 +113,9 @@ final class LinkSecurityController {
 
     /** Applies the settings; reconciles the radio right away if it can. */
     void setSettings(boolean enabled, boolean requireBluetooth) {
-        boolean changed = this.enabled != enabled || this.requireBluetooth != requireBluetooth;
+        boolean changed = !settingsApplied
+            || this.enabled != enabled || this.requireBluetooth != requireBluetooth;
+        settingsApplied = true;
         this.enabled = enabled;
         this.requireBluetooth = requireBluetooth;
         if (changed && lastHello != null && handshake == null) {
@@ -273,7 +278,7 @@ final class LinkSecurityController {
     private void reconcile() {
         Protocol.Hello hello = lastHello;
         Protocol.Sender sender = host.sender();
-        if (hello == null || sender == null || !hello.getVersion().isHasLinkCrypto()
+        if (!settingsApplied || hello == null || sender == null || !hello.getVersion().isHasLinkCrypto()
                 || provisioningName != null || clearingName != null) {
             return;
         }
