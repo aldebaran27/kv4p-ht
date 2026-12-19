@@ -5,6 +5,7 @@ on:
     branches:
       - ios-app
       - link-pairing
+      - ota-updates
       - main
     paths:
       - 'ios-src/**'

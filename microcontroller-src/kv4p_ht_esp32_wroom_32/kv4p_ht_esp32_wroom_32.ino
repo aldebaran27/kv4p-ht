@@ -398,10 +398,13 @@ void setMode(Mode newMode) {
 }
 
 void setup() {
+  // First: if this is a new firmware that keeps crashing, go back to the old one.
+  otaBootCheck();
   boardSetup();
   loadPersistedRadioState();
   linkKeyStoreLoad();
   linkPairingBoardHasButton = hw.features.hasPhysPTT;
+  otaTransmitting = []() { return mode == MODE_TX; };
   protocolSessionHelloSender = &sendSessionHello;
   // Communication with Android via USB cable
   Serial.setRxBufferSize(USB_BUFFER_SIZE);
@@ -792,6 +795,7 @@ void loop() {
   ledLoop();
   buttonsLoop();
   // Any connected host makes the buttons PTT, so they must not open pairing then.
+  otaLoop();
   linkPairingLoop(isPhysPtt1Down || isPhysPtt2Down,
                   protocolHasBleSession() || protocolHasBtSession() || protocolUsbSession.hostActivitySeen);
   protocolLoop();

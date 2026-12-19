@@ -53,6 +53,38 @@ inline void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]) {
   SHA256(data, len, out);
 }
 
+struct Sha256Stream {
+  EVP_MD_CTX *ctx;
+};
+
+inline Sha256Stream *sha256Begin() {
+  Sha256Stream *s = new Sha256Stream{EVP_MD_CTX_new()};
+  if (!s->ctx || EVP_DigestInit_ex(s->ctx, EVP_sha256(), nullptr) != 1) {
+    EVP_MD_CTX_free(s->ctx);
+    delete s;
+    return nullptr;
+  }
+  return s;
+}
+
+inline void sha256Update(Sha256Stream *s, const uint8_t *data, size_t len) {
+  if (s) EVP_DigestUpdate(s->ctx, data, len);
+}
+
+inline void sha256Finish(Sha256Stream *s, uint8_t out[SHA256_LEN]) {
+  if (!s) { memset(out, 0, SHA256_LEN); return; }
+  unsigned int n = 0;
+  EVP_DigestFinal_ex(s->ctx, out, &n);
+  EVP_MD_CTX_free(s->ctx);
+  delete s;
+}
+
+inline void sha256Discard(Sha256Stream *s) {
+  if (!s) return;
+  EVP_MD_CTX_free(s->ctx);
+  delete s;
+}
+
 // Low-level EC_GROUP/EC_POINT calls: deterministic scalars for the vector tests.
 inline bool p256Multiply(const uint8_t priv[P256_PRIV_LEN], const uint8_t *peerPub,
                          uint8_t *pubOut, uint8_t *sharedOut) {

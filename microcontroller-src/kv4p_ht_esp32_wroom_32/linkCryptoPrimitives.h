@@ -49,6 +49,13 @@ void randomBytes(uint8_t *out, size_t len);
 
 void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]);
 
+// Incremental SHA-256 (firmware images arrive in chunks).
+struct Sha256Stream;
+Sha256Stream *sha256Begin();
+void sha256Update(Sha256Stream *s, const uint8_t *data, size_t len);
+void sha256Finish(Sha256Stream *s, uint8_t out[SHA256_LEN]);  // also frees s
+void sha256Discard(Sha256Stream *s);
+
 // P-256 (secp256r1) for Bluetooth pairing (linkPairing.h). Public keys are
 // uncompressed points: 0x04 || X(32) || Y(32).
 static constexpr size_t P256_PRIV_LEN = 32;
@@ -118,6 +125,39 @@ inline void randomBytes(uint8_t *out, size_t len) {
 
 inline void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]) {
   mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), data, len, out);
+}
+
+struct Sha256Stream {
+  mbedtls_md_context_t ctx;
+};
+
+inline Sha256Stream *sha256Begin() {
+  Sha256Stream *s = new Sha256Stream;
+  mbedtls_md_init(&s->ctx);
+  if (mbedtls_md_setup(&s->ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 0) != 0
+      || mbedtls_md_starts(&s->ctx) != 0) {
+    mbedtls_md_free(&s->ctx);
+    delete s;
+    return nullptr;
+  }
+  return s;
+}
+
+inline void sha256Update(Sha256Stream *s, const uint8_t *data, size_t len) {
+  if (s) mbedtls_md_update(&s->ctx, data, len);
+}
+
+inline void sha256Finish(Sha256Stream *s, uint8_t out[SHA256_LEN]) {
+  if (!s) { memset(out, 0, SHA256_LEN); return; }
+  mbedtls_md_finish(&s->ctx, out);
+  mbedtls_md_free(&s->ctx);
+  delete s;
+}
+
+inline void sha256Discard(Sha256Stream *s) {
+  if (!s) return;
+  mbedtls_md_free(&s->ctx);
+  delete s;
 }
 
 // mbedTLS wants an RNG for scalar blinding; the hardware RNG serves.

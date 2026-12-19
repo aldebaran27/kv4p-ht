@@ -57,6 +57,7 @@ enum RcvCommand {
   COMMAND_HOST_ENCRYPTED = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
   COMMAND_HOST_SET_LINK_KEY = 0x12, // [op, flags, key[32]?] USB or encrypted sessions only
   COMMAND_HOST_PAIR = 0x13, // [op, ...] Bluetooth pairing, sets the link key (see linkPairing.h)
+  COMMAND_HOST_OTA = 0x14, // [op, ...] firmware update; encrypted or USB sessions only (see otaUpdate.h)
 };
 
 // Outgoing commands (ESP32 -> Android)
@@ -76,6 +77,7 @@ enum SndCommand {
   COMMAND_ENCRYPTED      = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
   COMMAND_LINK_KEY_STATUS = 0x12, // [status, keySet, flags]
   COMMAND_PAIR           = 0x13, // [op, status, ...] Bluetooth pairing replies (see linkPairing.h)
+  COMMAND_OTA            = 0x14, // [op, status, ...] firmware update replies (see otaUpdate.h)
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name

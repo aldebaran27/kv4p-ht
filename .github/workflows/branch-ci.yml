@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - link-pairing
+      - ota-updates
   workflow_dispatch:
 
 concurrency:
