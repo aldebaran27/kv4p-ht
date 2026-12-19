@@ -119,6 +119,29 @@
                         app:layout_constraintEnd_toEndOf="parent"
                         tools:visibility="visible" />
 
+                    <TextView
+                        android:id="@+id/airEncryptionIndicator"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="12dp"
+                        android:background="@color/accent"
+                        android:clickable="true"
+                        android:contentDescription="@string/air_encryption_indicator_description"
+                        android:focusable="true"
+                        android:includeFontPadding="false"
+                        android:minHeight="24dp"
+                        android:gravity="center"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:text="@string/air_encryption_indicator"
+                        android:textColor="@color/primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toStartOf="@id/activeBand"
+                        tools:visibility="visible" />
+
                     <LinearLayout
                         android:id="@+id/sMeter"
                         android:layout_width="wrap_content"

@@ -271,6 +271,9 @@
     <string name="air_encryption">Encrypt digital voice and APRS messages on air</string>
     <string name="air_encryption_warning_title">Encrypted transmissions</string>
     <string name="air_encryption_warning">Encrypting transmissions to hide their meaning is not allowed on amateur radio or GMRS in the US and most other countries. Only turn this on where your license permits encryption.\n\nOnly FreeDV digital voice and APRS messages are encrypted. Analog FM voice is never encrypted. While this is on, unencrypted FreeDV voice will sound garbled, and messages are limited to 32 characters.</string>
+    <string name="air_encryption_indicator">ENC</string>
+    <string name="air_encryption_indicator_description">On-air encryption is on. Tap to turn it off.</string>
+    <string name="air_encryption_turned_off">On-air encryption off</string>
     <string name="air_encryption_note">On-air encryption is illegal on amateur and GMRS frequencies in most countries. Analog FM voice is never encrypted.</string>
     <string name="turn_on">Turn on</string>
     <string name="air_group_key">Group key</string>
