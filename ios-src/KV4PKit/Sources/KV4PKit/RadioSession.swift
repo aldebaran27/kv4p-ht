@@ -1,0 +1,231 @@
+/// The protocol side of one connection to a kv4p HT radio: parses what the
+/// radio sends, keeps the desired state, applies flow control and encodes voice.
+/// It doesn't know about Bluetooth or audio hardware; the app feeds it bytes
+/// and gets bytes and events back. Not thread-safe: call from one queue.
+public final class RadioSession {
+
+    public enum Event: Equatable {
+        case connected(Hello)
+        case deviceState(DeviceState)
+        /// One decoded block of 16 kHz mono receive audio.
+        case rxAudio([Int16])
+        /// The radio wants an encrypted link; the iPhone app can't do that yet.
+        case linkEncryptionRequired
+        case radioModuleNotFound
+        case firmwareMessage(String)
+    }
+
+    /// The firmware version this code was written against (FirmwareUtils.PACKAGED_FIRMWARE_VER).
+    public static let expectedFirmwareVersion: UInt16 = 19
+    static let resendAfter: Double = 1.0
+    static let maxResends = 3
+
+    public private(set) var hello: Hello?
+    public private(set) var desired = HostDesiredState()
+    public private(set) var lastDeviceState: DeviceState?
+    public var bandPlan = BandPlan() { didSet { updateTxAllowed() } }
+
+    private let send: ([UInt8]) -> Void
+    private let onEvent: (Event) -> Void
+    private var parser = Kiss.Parser()
+    private var encoder = ImaAdpcm.Encoder()
+    private var window: Int = 0
+    private var pendingDesiredFrame: [UInt8]?
+    private var lastSentAt: Double = 0
+    private var resends = 0
+
+    public init(send: @escaping ([UInt8]) -> Void, onEvent: @escaping (Event) -> Void) {
+        self.send = send
+        self.onEvent = onEvent
+    }
+
+    public var isReady: Bool { hello != nil }
+    public var isPttRequested: Bool { desired.flags.contains(.pttRequested) }
+    public var isTxAllowed: Bool { desired.flags.contains(.txAllowed) }
+
+    /// Call when the Bluetooth link drops or is replaced.
+    public func reset() {
+        parser.reset()
+        encoder.reset()
+        hello = nil
+        lastDeviceState = nil
+        window = 0
+        pendingDesiredFrame = nil
+        resends = 0
+    }
+
+    // MARK: Incoming
+
+    public func receive<C: Sequence>(_ bytes: C, now: Double) where C.Element == UInt8 {
+        for frame in parser.feed(bytes) {
+            guard case let .vendor(command, payload) = frame,
+                  let cmd = DeviceCommand(rawValue: command) else { continue } // AX.25: not yet
+            handle(cmd, payload, now: now)
+        }
+    }
+
+    private func handle(_ cmd: DeviceCommand, _ payload: [UInt8], now: Double) {
+        switch cmd {
+        case .hello:
+            guard let hello = Hello(payload) else { return }
+            handleHello(hello, now: now)
+        case .encrypted, .linkHello, .linkKeyStatus:
+            onEvent(.linkEncryptionRequired)
+        case .windowUpdate:
+            guard let size = WindowUpdate.size(payload) else { return }
+            window += Int(size)
+            flushPendingDesired()
+        case .deviceState:
+            guard let state = DeviceState(payload[...]) else { return }
+            handleDeviceState(state)
+        case .rxAudio:
+            guard isReady else { return }
+            let pcm = ImaAdpcm.decodeBlock(payload, maxSamples: Audio.frameSamples)
+            if !pcm.isEmpty { onEvent(.rxAudio(pcm)) }
+        case .debugInfo, .debugError, .debugWarn, .debugDebug, .debugTrace:
+            onEvent(.firmwareMessage(String(decoding: payload, as: UTF8.self)))
+        case .rxDigital:
+            break // FreeDV: not in the first iPhone version.
+        }
+    }
+
+    private func handleHello(_ hello: Hello, now: Double) {
+        if hello.requiresLinkEncryption {
+            onEvent(.linkEncryptionRequired)
+            return
+        }
+        if hello.firmware.moduleStatus == .notFound {
+            onEvent(.radioModuleNotFound)
+            return
+        }
+        self.hello = hello
+        lastDeviceState = hello.deviceState
+        window = Int(hello.firmware.windowSize)
+        pendingDesiredFrame = nil
+        encoder.reset()
+        var state = HostDesiredState(seededFrom: hello.deviceState)
+        state.flags.formUnion([.rxAudioOpen, .enableStatusReports])
+        desired = state
+        onEvent(.connected(hello))
+        updateTxAllowed(forceSend: true, now: now)
+    }
+
+    private func handleDeviceState(_ state: DeviceState) {
+        lastDeviceState = state
+        if state.appliedSequence > desired.sequence {
+            // Another host (or the radio itself) moved ahead; adopt its settings
+            // but keep this connection's own session flags and PTT request.
+            var adopted = HostDesiredState(seededFrom: state)
+            let keep = desired.flags.intersection(StateFlags.session.union(.pttRequested))
+            adopted.flags = adopted.flags.subtracting(StateFlags.session).union(keep)
+            desired = adopted
+        }
+        if state.appliedSequence >= desired.sequence { resends = 0 }
+        onEvent(.deviceState(state))
+    }
+
+    /// Call about once a second; resends the desired state if the radio hasn't applied it.
+    public func tick(now: Double) {
+        guard isReady, let device = lastDeviceState,
+              device.appliedSequence < desired.sequence,
+              now - lastSentAt >= RadioSession.resendAfter,
+              resends < RadioSession.maxResends else { return }
+        resends += 1
+        transmitDesired(now: now)
+    }
+
+    // MARK: Controls
+
+    /// Tunes the radio. Pass `txMHz` for a repeater split; nil means simplex.
+    public func tune(rxMHz: Float, txMHz: Float? = nil, now: Double) {
+        change(now: now) {
+            $0.freqRx = rxMHz
+            $0.freqTx = txMHz ?? rxMHz
+            $0.memoryId = -1
+            $0.flags.insert(.radioConfigValid)
+        }
+    }
+
+    public func setTones(tx: UInt8, rx: UInt8, now: Double) {
+        change(now: now) { $0.ctcssTx = tx; $0.ctcssRx = rx; $0.flags.insert(.radioConfigValid) }
+    }
+
+    public func setSquelch(_ level: UInt8, now: Double) {
+        change(now: now) { $0.squelch = min(level, 8); $0.flags.insert(.radioConfigValid) }
+    }
+
+    public func setBandwidth(_ bw: Bandwidth, now: Double) {
+        change(now: now) { $0.bandwidth = bw; $0.flags.insert(.radioConfigValid) }
+    }
+
+    public func setHighPower(_ high: Bool, now: Double) {
+        change(now: now) {
+            if high { $0.flags.insert(.highPower) } else { $0.flags.remove(.highPower) }
+        }
+    }
+
+    /// Requests transmit. Returns false (and does nothing) outside the band plan.
+    @discardableResult
+    public func pttDown(now: Double) -> Bool {
+        guard isReady, isTxAllowed else { return false }
+        encoder.reset()
+        change(now: now) { $0.flags.insert(.pttRequested) }
+        return true
+    }
+
+    public func pttUp(now: Double) {
+        change(now: now) { $0.flags.remove(.pttRequested) }
+    }
+
+    /// Sends one 249-sample block of 16 kHz mono microphone audio while PTT is requested.
+    /// Blocks are dropped when the radio's flow-control window is full, like on Android.
+    public func sendTxAudio(_ block: ArraySlice<Int16>) {
+        guard isReady, isPttRequested, block.count == Audio.frameSamples else { return }
+        let adpcm = encoder.encodeBlock(block)
+        let frame = Kiss.encodeVendorFrame(command: HostCommand.txAudio.rawValue, payload: adpcm)
+        guard pendingDesiredFrame == nil, window >= frame.count else { return }
+        window -= frame.count
+        send(frame)
+    }
+
+    // MARK: Desired state
+
+    private func change(now: Double, _ mutate: (inout HostDesiredState) -> Void) {
+        var next = desired
+        mutate(&next)
+        guard next != desired else { return }
+        desired = next
+        updateTxAllowed(forceSend: true, now: now)
+    }
+
+    private func updateTxAllowed(forceSend: Bool = false, now: Double = 0) {
+        let allowed = desired.flags.contains(.radioConfigValid) && bandPlan.allowsTx(desired.freqTx)
+        if allowed != desired.flags.contains(.txAllowed) {
+            if allowed { desired.flags.insert(.txAllowed) } else {
+                desired.flags.remove(.txAllowed)
+                desired.flags.remove(.pttRequested)
+            }
+            transmitDesired(now: now)
+        } else if forceSend {
+            transmitDesired(now: now)
+        }
+    }
+
+    private func transmitDesired(now: Double) {
+        guard isReady else { return }
+        desired.sequence &+= 1
+        lastSentAt = now
+        let frame = Kiss.encodeVendorFrame(command: HostCommand.desiredState.rawValue,
+                                           payload: desired.encode())
+        // Only the newest desired state matters; it waits for window credit if needed.
+        pendingDesiredFrame = frame
+        flushPendingDesired()
+    }
+
+    private func flushPendingDesired() {
+        guard let frame = pendingDesiredFrame, window >= frame.count else { return }
+        pendingDesiredFrame = nil
+        window -= frame.count
+        send(frame)
+    }
+}
