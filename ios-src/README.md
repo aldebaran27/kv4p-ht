@@ -4,21 +4,31 @@ An iPhone app that talks to a kv4p HT radio over Bluetooth Low Energy, using
 the same KISS/kv4p protocol as the Android app. iPhones can't talk to USB
 accessories without Apple's paid licence, so this app is Bluetooth only.
 
-## What works in this version
+## What works
 
 - Find nearby radios and connect (reconnects to the last radio on launch).
 - Tune (simplex or ±0.6 / ±5 MHz offset), CTCSS tones, squelch, 12.5/25 kHz, high/low power.
 - Receive audio, S-meter, RX/TX status.
-- On-screen PTT (hold to talk, or Sticky PTT to tap on/off).
+- On-screen PTT (hold to talk, or Sticky PTT to tap on/off); transmit is refused
+  outside 144–148 and 420–450 MHz and stops after 3 minutes.
 - Bluetooth headset: radio audio to the headset and transmit from the headset mic
-  ("Use headset mic"), or listen in high quality and talk into the phone.
-- "Headset button toggles PTT": the headset's play/pause button starts and stops transmit.
-- Transmit is refused outside 144–148 and 420–450 MHz, and stops after 3 minutes.
+  ("Use headset mic"), and "Headset button toggles PTT".
+- **Memories:** saved channels with groups, offsets, tones and skip-on-scan;
+  CHIRP CSV import/export.
+- **Scanning** through the shown group, pausing on busy channels.
+- **APRS:** heard list, message threads with acks and retries, and position
+  beacons on the current channel or 144.390 MHz.
+- **FreeDV 2400B digital voice** (Codec2 1300), when the radio's firmware supports it.
+- **Encryption** (same scheme as the Android app on the aes256-encryption branch):
+  encrypted phone-to-radio link, and optional on-air encryption of FreeDV voice
+  and APRS messages.
 - Keeps working with the screen locked (background audio and Bluetooth).
 
-Not yet: memories, scanning, APRS, FreeDV, firmware updates, link encryption,
-on-air encryption. A radio set to **require** an encrypted link won't connect;
-turn that off in the Android app first.
+Not possible from an iPhone: firmware updates (the radio only takes firmware
+over USB) and **setting** a radio's link key (the firmware only allows that
+over USB or an already-encrypted link). Copy the link key from the Android app
+into Settings › Encryption instead. Not ported yet: repeater lookup,
+APRS digipeating, APRS-IS.
 
 ## Build and run
 
@@ -65,9 +75,13 @@ swift test
 | `KV4PHT/Views/` | SwiftUI screens |
 | `project.yml` | XcodeGen project spec (Info.plist keys, background modes) |
 
-## Export compliance
+## Export compliance and licences
 
-The app has no encryption code of its own (Bluetooth pairing security is
-provided by iOS), so `ITSAppUsesNonExemptEncryption` is `false`. If the AES
-link or on-air encryption from the Android app is ported, set it to `true` and
-answer App Store Connect's encryption questions.
+The app implements AES-256 encryption, so `ITSAppUsesNonExemptEncryption` is
+`true` and App Store Connect asks the export-compliance questions on upload.
+
+kv4p HT is GPL-3.0; the vendored Codec2 is LGPL-2.1 (see
+`KV4PKit/Sources/Codec2/README.md`). The GPL and the App Store's terms are
+widely considered incompatible, so publishing on the App Store needs the
+copyright holders' agreement. Building it yourself, or with your own
+developer account, is fine.
