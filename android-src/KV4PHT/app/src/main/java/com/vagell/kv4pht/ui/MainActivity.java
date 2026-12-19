@@ -529,7 +529,8 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void forcedPttStart() { // When user pushes physical PTT.
+                public void forcedPttStart() { // Physical PTT or headset button.
+                    setScanningUi(false);
                     startPttUi(false);
                 }
 
@@ -907,10 +908,14 @@ public class MainActivity extends AppCompatActivity {
             radioAudioService.setPhysicalButtonAssignments(
                 settings.getOrDefault(PhysicalButtonSetting.BUTTON_1, PhysicalButtonSetting.PTT),
                 settings.getOrDefault(PhysicalButtonSetting.BUTTON_2, PhysicalButtonSetting.PTT));
+            radioAudioService.setHeadsetButtonPtt(Boolean.parseBoolean(settings.getOrDefault(
+                AppSetting.SETTING_HEADSET_BUTTON_PTT, DEFAULT_BOOLEAN_FALSE)));
         }
     }
 
     private void applyAprsSettings(Map<String, String> settings) {
+        showAirEncryptionIndicator(Boolean.parseBoolean(
+            settings.getOrDefault(AppSetting.SETTING_AIR_ENCRYPTION, "false")));
         boolean retryMessages = Boolean.parseBoolean(settings.getOrDefault(
             AppSetting.SETTING_APRS_RETRY_MESSAGES, DEFAULT_BOOLEAN_TRUE));
         if (aprsAdapter != null) {
@@ -924,6 +929,14 @@ public class MainActivity extends AppCompatActivity {
         }
 
         service.setAprsRetryMessagesEnabled(retryMessages);
+        service.setLinkEncryption(
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_ENCRYPTION, "false")),
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, "false")));
+        service.setAirEncryptionEnabled(
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_AIR_ENCRYPTION, "false")));
+        if (aprsAdapter != null) {
+            aprsAdapter.notifyDataSetChanged();  // message text depends on the group key
+        }
         applyAprsPositionAccuracy(service, settings.get(AppSetting.SETTING_APRS_POSITION_ACCURACY));
         String vhfBeaconFrequency = settings.get(AppSetting.SETTING_APRS_VHF_BEACON_FREQUENCY);
         if (vhfBeaconFrequency == null) {
@@ -999,6 +1012,9 @@ public class MainActivity extends AppCompatActivity {
     // Listener wiring remains co-located so control interactions can be reviewed together.
     @SuppressWarnings("java:S3776")
     private void attachListeners() {
+        findViewById(R.id.airEncryptionIndicator)
+            .setOnClickListener(v -> airEncryptionIndicatorClicked());
+
         ImageButton pttButton = findViewById(R.id.pttButton);
         pttButton.setOnTouchListener(this::handlePttTouch);
 
@@ -1144,6 +1160,27 @@ public class MainActivity extends AppCompatActivity {
                 endPttUi();
             }, 250);
         }
+    }
+
+    /** Shows the ENC badge beside the band label while on-air encryption is on. */
+    private void showAirEncryptionIndicator(boolean enabled) {
+        runOnUiThread(() -> {
+            View indicator = findViewById(R.id.airEncryptionIndicator);
+            if (indicator != null) {
+                indicator.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            }
+        });
+    }
+
+    /** Tapping the ENC badge turns on-air encryption off. Turning it on stays in Settings. */
+    private void airEncryptionIndicatorClicked() {
+        if (radioAudioService != null) {
+            radioAudioService.setAirEncryptionEnabled(false);
+        }
+        showAirEncryptionIndicator(false);
+        threadPoolExecutor.execute(() -> viewModel.getAppDb().saveAppSetting(
+            AppSetting.SETTING_AIR_ENCRYPTION, Boolean.toString(false)));
+        showSimpleSnackbar(getString(R.string.air_encryption_turned_off));
     }
 
     private void vibrateForPtt() {

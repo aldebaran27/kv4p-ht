@@ -39,3 +39,4 @@ Debug APK: `android-src/KV4PHT/app/build/outputs/apk/debug/app-debug.apk`.
 - PCB files: `pcb/`
 - 3D-printed cases: `3d-print-case/`
 - Common problems: [FAQ.md](FAQ.md)
+- Optional AES-256 encryption (radio link and on air): [ENCRYPTION.md](ENCRYPTION.md)

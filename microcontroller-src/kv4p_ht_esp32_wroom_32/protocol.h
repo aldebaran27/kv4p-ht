@@ -20,6 +20,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <Arduino.h>
 #include <type_traits>
 #include "globals.h"
+#include "linkCrypto.h"
+#include "linkKeyStore.h"
 
 #define REQUIRE_TRIVIALLY_COPYABLE(T) static_assert(std::is_trivially_copyable<T>::value, #T " must be trivially copyable!")
 
@@ -39,6 +41,9 @@ static constexpr uint8_t KISS_PORT_0 = 0x00;
 static constexpr uint8_t KV4P_PROTOCOL_VERSION = 0x01;
 static constexpr size_t KV4P_VENDOR_HEADER_LEN = 6; // "KV4P" + version + kv4pCommand
 static constexpr size_t KISS_MAX_FRAME_SIZE = PROTO_MTU + 1 + KV4P_VENDOR_HEADER_LEN;
+// An encrypted frame wraps a whole inner frame in a vendor frame plus seq and tag.
+static constexpr size_t KISS_MAX_WIRE_FRAME_SIZE =
+  KISS_MAX_FRAME_SIZE + 1 + KV4P_VENDOR_HEADER_LEN + kv4pcrypto::LINK_OVERHEAD;
 static constexpr uint8_t KV4P_VENDOR_PREFIX[] = {'K', 'V', '4', 'P'};
 
 // Incoming commands (Android -> ESP32)
@@ -48,6 +53,9 @@ enum RcvCommand {
   COMMAND_HOST_DESIRED_STATE = 0x0D, // [COMMAND_HOST_DESIRED_STATE(HostDesiredState)]
   COMMAND_HOST_TX_DIGITAL = 0x0E, // [COMMAND_HOST_TX_DIGITAL(7-byte Codec2 1300 frame)]
   COMMAND_HOST_TX_AX25 = 0x0F, // [float freqTx, uint8 bw, uint8 ctcssTx, AX.25 bytes]
+  COMMAND_HOST_LINK_HELLO = 0x10, // [hostNonce[16]] start link encryption (see linkSession.h)
+  COMMAND_HOST_ENCRYPTED = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
+  COMMAND_HOST_SET_LINK_KEY = 0x12, // [op, flags, key[32]?] USB or encrypted sessions only
 };
 
 // Outgoing commands (ESP32 -> Android)
@@ -63,6 +71,9 @@ enum SndCommand {
   COMMAND_WINDOW_UPDATE  = 0x09,
   COMMAND_DEVICE_STATE   = 0x0B, // [COMMAND_DEVICE_STATE(DeviceState)]
   COMMAND_RX_DIGITAL     = 0x0E, // [COMMAND_RX_DIGITAL(7-byte Codec2 1300 frame)]
+  COMMAND_LINK_HELLO     = 0x10, // [status, deviceNonce[16], confirm[16]]
+  COMMAND_ENCRYPTED      = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
+  COMMAND_LINK_KEY_STATUS = 0x12, // [status, keySet, flags]
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name
@@ -80,6 +91,8 @@ REQUIRE_TRIVIALLY_COPYABLE(Version);
 #define FEATURE_HAS_PHY_PTT (1 << 1)
 #define FEATURE_HAS_ESP32_AFSK (1 << 2)
 #define FEATURE_HAS_FREEDV_2400B (1 << 3)
+#define FEATURE_HAS_LINK_CRYPTO (1 << 4)
+#define FEATURE_LINK_KEY_SET    (1 << 7)
 #define FEATURE_HAS_NVS_STATUS (1 << 5)
 #define FEATURE_NVS_MISSING    (1 << 6)
 
@@ -141,6 +154,10 @@ struct ProtocolSession {
   // firmware uses this to detect that a USB host is actively connected (which
   // is not otherwise observable on UART-bridged boards).
   bool hostActivitySeen;
+  // Link encryption for this session (see linkSession.h).
+  kv4pcrypto::LinkCipher cipher;
+  bool pendingHello;        // Re-send HELLO, now encrypted, after the handshake.
+  bool lastFrameEncrypted;  // Whether the frame being dispatched arrived encrypted.
 };
 
 bool protocolSessionConnected(const ProtocolSession &session) {
@@ -180,6 +197,19 @@ bool protocolAnySessionFlag(uint16_t flag) {
     || (protocolHasBleSession() && (protocolBleSession.flags & flag));
 }
 
+ProtocolSession *protocolSessionForStream(const Stream &out) {
+  if (protocolUsbSession.stream != nullptr && &out == protocolUsbSession.stream) return &protocolUsbSession;
+  if (protocolBtSession.stream != nullptr && &out == protocolBtSession.stream) return &protocolBtSession;
+  if (protocolBleSession.stream != nullptr && &out == protocolBleSession.stream) return &protocolBleSession;
+  return nullptr;
+}
+
+// USB always accepts plaintext (physical access, and the recovery path).
+// Bluetooth sessions refuse it once a key is set with "require" enabled.
+bool protocolSessionRequiresCrypto(const ProtocolSession &session) {
+  return linkKeyConfig.keySet && linkKeyConfig.requireOnBluetooth && &session != &protocolUsbSession;
+}
+
 enum DeviceMode : uint8_t {
   DEVICE_MODE_TX = 0,
   DEVICE_MODE_RX = 1,
@@ -190,6 +220,8 @@ enum DeviceStateError : uint8_t {
   DEVICE_STATE_ERROR_NONE = 0,
   DEVICE_STATE_ERROR_RADIO_CONFIG_FAILED = 1,
   DEVICE_STATE_ERROR_FILTERS_FAILED = 2,
+  // Sent in a redacted HELLO on a Bluetooth session that must be encrypted.
+  DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED = 3,
 };
 
 struct [[gnu::packed]] HostDesiredState {
@@ -282,16 +314,66 @@ private:
   }
 };
 
-void sendKissFrame(Stream &out, uint8_t kissCommand, const uint8_t *payload, size_t len) {
-  if (len > (PROTO_MTU + KV4P_VENDOR_HEADER_LEN)) {
-    len = PROTO_MTU + KV4P_VENDOR_HEADER_LEN;
-  }
+void writeKissFramePlain(Stream &out, uint8_t kissCommand, const uint8_t *payload, size_t len) {
   KissBufferedWriter writer(out);
   writer.begin(kissCommand);
   for (size_t i = 0; i < len; i++) {
     writer.writeEscaped(payload[i]);
   }
   writer.end();
+}
+
+void writeKv4pVendorFramePlain(Stream &out, uint8_t kv4pCommand, const uint8_t *payload, size_t len) {
+  KissBufferedWriter writer(out);
+  writer.begin(KISS_CMD_SETHARDWARE);
+  for (size_t i = 0; i < sizeof(KV4P_VENDOR_PREFIX); i++) {
+    writer.writeEscaped(KV4P_VENDOR_PREFIX[i]);
+  }
+  writer.writeEscaped(KV4P_PROTOCOL_VERSION);
+  writer.writeEscaped(kv4pCommand);
+  for (size_t i = 0; i < len; i++) {
+    writer.writeEscaped(payload[i]);
+  }
+  writer.end();
+}
+
+// Only these vendor frames may go out in plaintext on a session that requires
+// encryption: they carry no radio state (HELLO is redacted, see sendHello).
+bool linkPlaintextAllowedOut(const ProtocolSession &session, uint8_t kissCommand, int kv4pCommand) {
+  if (!protocolSessionRequiresCrypto(session)) return true;
+  if (kissCommand != KISS_CMD_SETHARDWARE) return false;
+  return kv4pCommand == COMMAND_HELLO || kv4pCommand == COMMAND_LINK_HELLO
+    || kv4pCommand == COMMAND_WINDOW_UPDATE || kv4pCommand == COMMAND_LINK_KEY_STATUS;
+}
+
+static uint8_t linkInnerBuffer[KISS_MAX_FRAME_SIZE];
+static uint8_t linkSealBuffer[KISS_MAX_FRAME_SIZE + kv4pcrypto::LINK_OVERHEAD];
+static uint8_t linkOpenBuffer[KISS_MAX_FRAME_SIZE];
+
+// Encrypts an unescaped inner frame (KISS command byte + payload) and sends it
+// as a COMMAND_ENCRYPTED vendor frame.
+void linkSealAndWrite(ProtocolSession &session, Stream &out, size_t innerLen) {
+  size_t n = session.cipher.seal(linkInnerBuffer, innerLen, linkSealBuffer, sizeof(linkSealBuffer));
+  if (n > 0) {
+    writeKv4pVendorFramePlain(out, COMMAND_ENCRYPTED, linkSealBuffer, n);
+  }
+}
+
+void sendKissFrame(Stream &out, uint8_t kissCommand, const uint8_t *payload, size_t len) {
+  if (len > (PROTO_MTU + KV4P_VENDOR_HEADER_LEN)) {
+    len = PROTO_MTU + KV4P_VENDOR_HEADER_LEN;
+  }
+  ProtocolSession *session = protocolSessionForStream(out);
+  if (session != nullptr && session->cipher.active()) {
+    linkInnerBuffer[0] = kissCommand;
+    if (len > 0) memcpy(linkInnerBuffer + 1, payload, len);
+    linkSealAndWrite(*session, out, 1 + len);
+    return;
+  }
+  if (session != nullptr && !linkPlaintextAllowedOut(*session, kissCommand, -1)) {
+    return;
+  }
+  writeKissFramePlain(out, kissCommand, payload, len);
 }
 
 void inline sendKissFrame(uint8_t kissCommand, const uint8_t *payload, size_t len) {
@@ -325,17 +407,22 @@ void sendKv4pVendorFrame(Stream &out, uint8_t kv4pCommand, const uint8_t *payloa
   if (len > PROTO_MTU) {
     len = PROTO_MTU;
   }
-  KissBufferedWriter writer(out);
-  writer.begin(KISS_CMD_SETHARDWARE);
-  for (size_t i = 0; i < sizeof(KV4P_VENDOR_PREFIX); i++) {
-    writer.writeEscaped(KV4P_VENDOR_PREFIX[i]);
+  ProtocolSession *session = protocolSessionForStream(out);
+  if (session != nullptr && session->cipher.active()) {
+    size_t n = 0;
+    linkInnerBuffer[n++] = KISS_CMD_SETHARDWARE;
+    memcpy(linkInnerBuffer + n, KV4P_VENDOR_PREFIX, sizeof(KV4P_VENDOR_PREFIX));
+    n += sizeof(KV4P_VENDOR_PREFIX);
+    linkInnerBuffer[n++] = KV4P_PROTOCOL_VERSION;
+    linkInnerBuffer[n++] = kv4pCommand;
+    if (len > 0) memcpy(linkInnerBuffer + n, payload, len);
+    linkSealAndWrite(*session, out, n + len);
+    return;
   }
-  writer.writeEscaped(KV4P_PROTOCOL_VERSION);
-  writer.writeEscaped(kv4pCommand);
-  for (size_t i = 0; i < len; i++) {
-    writer.writeEscaped(payload[i]);
+  if (session != nullptr && !linkPlaintextAllowedOut(*session, KISS_CMD_SETHARDWARE, kv4pCommand)) {
+    return;
   }
-  writer.end();
+  writeKv4pVendorFramePlain(out, kv4pCommand, payload, len);
 }
 
 void inline sendKv4pVendorFrame(uint8_t kv4pCommand, const uint8_t *payload, size_t len) {
@@ -379,6 +466,18 @@ void inline sendHello(Stream &out, uint16_t ver, char radioModuleStatus, size_t 
 }
 
 void inline sendHello(ProtocolSession &session, uint16_t ver, char radioModuleStatus, RfModuleType rfModuleType, float minRadioFreq, float maxRadioFreq, uint8_t features, const DeviceState &deviceState, const char *name) {
+  if (protocolSessionRequiresCrypto(session) && !session.cipher.active()) {
+    // Reveal nothing about the radio's configuration until the host proves it
+    // holds the link key. The name stays: the host needs it to pick its key.
+    DeviceState redacted;
+    memset(&redacted, 0, sizeof(redacted));
+    redacted.memoryId = -1;
+    redacted.radioModuleStatus = deviceState.radioModuleStatus;
+    redacted.mode = DEVICE_MODE_STOPPED;
+    redacted.lastError = DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED;
+    sendHello(*session.stream, ver, radioModuleStatus, session.windowSize, rfModuleType, minRadioFreq, maxRadioFreq, features, redacted, name);
+    return;
+  }
   sendHello(*session.stream, ver, radioModuleStatus, session.windowSize, rfModuleType, minRadioFreq, maxRadioFreq, features, deviceState, name);
 }
 
@@ -438,6 +537,34 @@ void inline sendWindowAck(size_t size) {
 }
 
 typedef void (*CommandCallback)(ProtocolSession &session, RcvCommand command, uint8_t *params, size_t param_len);
+// Sends HELLO on a session; set by the sketch. KissParser calls it after the
+// window ack of a completed link handshake (ProtocolSession::pendingHello).
+typedef void (*SessionHelloSender)(ProtocolSession &session);
+SessionHelloSender protocolSessionHelloSender = nullptr;
+bool linkHandleCommand(ProtocolSession &session, uint8_t command, const uint8_t *params, size_t len);
+
+// Returns the kv4p command of an unescaped vendor frame, or -1 for any other frame.
+inline int kv4pVendorCommandOf(const uint8_t *frame, size_t len) {
+  if (len < 1 + KV4P_VENDOR_HEADER_LEN) return -1;
+  if ((frame[0] >> 4) != KISS_PORT_0 || (frame[0] & 0x0F) != KISS_CMD_SETHARDWARE) return -1;
+  if (memcmp(frame + 1, KV4P_VENDOR_PREFIX, sizeof(KV4P_VENDOR_PREFIX)) != 0) return -1;
+  if (frame[5] != KV4P_PROTOCOL_VERSION) return -1;
+  return frame[6];
+}
+
+// Plaintext from the host: link handshakes always; key changes only over USB;
+// anything else unless this session requires encryption.
+inline bool linkAcceptPlaintextFrame(ProtocolSession &session, const uint8_t *frame, size_t len) {
+  int command = kv4pVendorCommandOf(frame, len);
+  if (command == COMMAND_HOST_LINK_HELLO) return true;
+  if (command == COMMAND_HOST_SET_LINK_KEY && &session == &protocolUsbSession) return true;
+  if (protocolSessionRequiresCrypto(session)) return false;
+  if (session.cipher.active()) {
+    // The host fell back to plaintext (for example, the app restarted).
+    session.cipher.reset();
+  }
+  return true;
+}
 typedef void (*Ax25Callback)(uint8_t *ax25, size_t ax25_len);
 typedef void (*KissParameterCallback)(uint8_t command, uint8_t value);
 
@@ -457,7 +584,13 @@ public:
     while (serial.available() > 0) {
       uint8_t b = serial.read();
       if (processByte(b)) {
-        return;
+        break;
+      }
+    }
+    if (_session.pendingHello) {
+      _session.pendingHello = false;
+      if (protocolSessionHelloSender != nullptr) {
+        protocolSessionHelloSender(_session);
       }
     }
   }
@@ -466,7 +599,7 @@ private:
   CommandCallback _callback;
   Ax25Callback _ax25Callback;
   KissParameterCallback _parameterCallback;
-  uint8_t _frame[KISS_MAX_FRAME_SIZE];
+  uint8_t _frame[KISS_MAX_WIRE_FRAME_SIZE];
   size_t _frameLen;
   size_t _encodedFrameLen;
   bool _escape;
@@ -516,7 +649,7 @@ private:
   }
 
   void appendByte(uint8_t b) {
-    if (_frameLen >= KISS_MAX_FRAME_SIZE) {
+    if (_frameLen >= KISS_MAX_WIRE_FRAME_SIZE) {
       _dropFrame = true;
       return;
     }
@@ -528,11 +661,33 @@ private:
     // transport. Record it before validating the frame so even a KISS client
     // that never performs the kv4p HELLO exchange is detected.
     _session.hostActivitySeen = true;
-    uint8_t kissCommandByte = _frame[0];
+    if (kv4pVendorCommandOf(_frame, _frameLen) == COMMAND_HOST_ENCRYPTED) {
+      if (!_session.cipher.active()) {
+        return;
+      }
+      const size_t header = 1 + KV4P_VENDOR_HEADER_LEN;
+      int innerLen = _session.cipher.open(_frame + header, _frameLen - header,
+                                          linkOpenBuffer, sizeof(linkOpenBuffer));
+      if (innerLen < 1 || kv4pVendorCommandOf(linkOpenBuffer, innerLen) == COMMAND_HOST_ENCRYPTED) {
+        return;
+      }
+      _session.lastFrameEncrypted = true;
+      dispatchFrame(linkOpenBuffer, (size_t)innerLen);
+      return;
+    }
+    if (!linkAcceptPlaintextFrame(_session, _frame, _frameLen)) {
+      return;
+    }
+    _session.lastFrameEncrypted = false;
+    dispatchFrame(_frame, _frameLen);
+  }
+
+  void dispatchFrame(uint8_t *frame, size_t frameLen) {
+    uint8_t kissCommandByte = frame[0];
     uint8_t kissPort = kissCommandByte >> 4;
     uint8_t kissCommand = kissCommandByte & 0x0F;
-    uint8_t *payload = _frame + 1;
-    size_t payloadLen = _frameLen - 1;
+    uint8_t *payload = frame + 1;
+    size_t payloadLen = frameLen - 1;
 
     if (kissPort != KISS_PORT_0) {
       return;
@@ -560,8 +715,13 @@ private:
     if (payload[4] != KV4P_PROTOCOL_VERSION) {
       return;
     }
+    uint8_t *params = payload + KV4P_VENDOR_HEADER_LEN;
+    size_t paramLen = payloadLen - KV4P_VENDOR_HEADER_LEN;
+    if (linkHandleCommand(_session, payload[5], params, paramLen)) {
+      return;
+    }
     RcvCommand command = (RcvCommand)payload[5];
-    _callback(_session, command, payload + KV4P_VENDOR_HEADER_LEN, payloadLen - KV4P_VENDOR_HEADER_LEN);
+    _callback(_session, command, params, paramLen);
   }
 
   void resetParser() {
@@ -590,3 +750,5 @@ KissParser parser(protocolUsbSession, &handleCommands, &handleAx25Data, &handleK
 void inline protocolLoop() {
   parser.loop();
 }
+
+#include "linkSession.h"

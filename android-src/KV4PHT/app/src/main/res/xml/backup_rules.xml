@@ -6,4 +6,6 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <!-- Encryption keys are wrapped by a device-bound Keystore key; never back them up. -->
+    <exclude domain="sharedpref" path="kv4p_secrets.xml" />
 </full-backup-content>

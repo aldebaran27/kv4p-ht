@@ -71,6 +71,10 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 import com.vagell.kv4pht.BuildConfig;
 import com.vagell.kv4pht.R;
+import com.vagell.kv4pht.crypto.AirCrypto;
+import com.vagell.kv4pht.crypto.AirMessageText;
+import com.vagell.kv4pht.crypto.FreeDvCipher;
+import com.vagell.kv4pht.crypto.SecretStore;
 import io.github.dkaukov.aprs.AprsController;
 import io.github.dkaukov.aprs.BeaconData;
 import io.github.dkaukov.aprs.AprsEvent;
@@ -233,6 +237,15 @@ public class RadioAudioService extends Service {
     @Getter
     private final RadioModuleController radioModule = new RadioModuleController();
     private final KissParser esp32DataStreamParser = new KissParser(this::handleParsedCommand, this::handleEsp32Ax25Packet);
+
+    // === Encryption ===
+    private SecretStore secretStore;
+    private LinkSecurityController linkSecurity;
+    private boolean lastHelloEncrypted = false;
+    private volatile boolean airEncryptionEnabled = false;
+    private volatile AirCrypto.Keys airKeys;
+    private volatile FreeDvCipher freeDvTxCipher;
+    private volatile FreeDvCipher freeDvRxCipher;
     private int usbConnectAttemptSeq = 0;
     private int activeUsbConnectAttemptId = 0;
 
@@ -303,6 +316,8 @@ public class RadioAudioService extends Service {
     private final ConnectionController connectionController =
         new ConnectionController(handler, CONNECT_RETRY_PERIOD_MS, this::reconcileConnections);
     private boolean radioMissingNotified = false;
+    private final HeadsetButtonPtt headsetButtonPtt =
+        new HeadsetButtonPtt(this, handler, this::toggleHeadsetPtt);
     private Runnable txTimeoutHandler;
     private LiveData<List<ChannelMemory>> channelMemoriesLiveData = null;
     private ScheduledExecutorService aprsExecutor;
@@ -422,6 +437,125 @@ public class RadioAudioService extends Service {
         aprsIgateEnabled = enabled;
         executeAprs(() -> aprsController.setIgateEnabled(enabled));
         updateAprsIsConnection();
+    }
+
+    private synchronized SecretStore secretStore() {
+        if (secretStore == null) {
+            secretStore = new SecretStore(this);
+            AirMessageText.setUndecryptableLabel(getString(R.string.encrypted_message_unreadable));
+        }
+        return secretStore;
+    }
+
+    private synchronized LinkSecurityController linkSecurity() {
+        if (linkSecurity == null) {
+            linkSecurity = new LinkSecurityController(secretStore(), linkSecurityHost);
+        }
+        return linkSecurity;
+    }
+
+    /** Applies the "Encrypt radio link" settings. */
+    public void setLinkEncryption(boolean enabled, boolean requireBluetooth) {
+        handler.post(() -> linkSecurity().setSettings(enabled, requireBluetooth));
+    }
+
+    /** Whether traffic with the connected radio is currently encrypted. */
+    public boolean isLinkEncrypted() {
+        LinkSecurityController controller = linkSecurity;
+        return controller != null && controller.isEncrypted();
+    }
+
+    /** Turns on-air encryption of FreeDV voice and APRS messages on or off. */
+    public void setAirEncryptionEnabled(boolean enabled) {
+        airEncryptionEnabled = enabled;
+        reloadAirKeys();
+    }
+
+    /**
+     * Re-reads the group key. Messages are decrypted for display whenever a key
+     * is stored; voice and outgoing messages are encrypted only when enabled.
+     */
+    public void reloadAirKeys() {
+        byte[] groupKey = secretStore().getGroupKey();
+        AirCrypto.Keys keys = groupKey != null ? new AirCrypto.Keys(groupKey) : null;
+        if (groupKey != null) {
+            java.util.Arrays.fill(groupKey, (byte) 0);
+        }
+        AirMessageText.setKeys(keys);
+        AirCrypto.Keys active = airEncryptionEnabled ? keys : null;
+        airKeys = active;
+        freeDvTxCipher = active != null ? new FreeDvCipher(active) : null;
+        freeDvRxCipher = active != null ? new FreeDvCipher(active) : null;
+    }
+
+    public boolean isAirEncryptionActive() {
+        return airKeys != null;
+    }
+
+    private final LinkSecurityController.Host linkSecurityHost = new LinkSecurityController.Host() {
+        @Override
+        public Protocol.Sender sender() {
+            return hostToEsp32;
+        }
+
+        @Override
+        public KissParser parser() {
+            return esp32DataStreamParser;
+        }
+
+        @Override
+        public boolean isUsbLink() {
+            RadioTransport transport = activeTransport.get();
+            return transport != null && transport.getLinkType() == RadioLinkType.USB;
+        }
+
+        @Override
+        public void proceedWithHello(int handshakeId, Protocol.Hello hello) {
+            RadioAudioService.this.proceedWithHello(handshakeId, hello);
+        }
+
+        @Override
+        public void failLink(LinkSecurityController.Problem problem) {
+            RadioTransport transport = activeTransport.get();
+            if (transport != null && transport.getLinkType() == RadioLinkType.BLE) {
+                // Do not keep auto-reconnecting to a radio we cannot talk to.
+                suppressedBleAddresses.add(transport.getDeviceId());
+                suppressedBleLastSeen.put(transport.getDeviceId(), android.os.SystemClock.elapsedRealtime());
+            }
+            failConnection(getString(linkProblemMessage(problem)));
+        }
+
+        @Override
+        public void warnLink(LinkSecurityController.Problem problem) {
+            callbacks.chatError(getString(linkProblemMessage(problem)));
+        }
+
+        @Override
+        public void postDelayed(Runnable task, long delayMs) {
+            handler.postDelayed(task, delayMs);
+        }
+
+        @Override
+        public void cancel(Runnable task) {
+            handler.removeCallbacks(task);
+        }
+
+        @Override
+        public void onLinkStateChanged() {
+            scheduleConnectionStatePublish();
+        }
+    };
+
+    private static int linkProblemMessage(LinkSecurityController.Problem problem) {
+        switch (problem) {
+            case ENCRYPTION_REQUIRED:
+                return R.string.link_encryption_required;
+            case KEY_MISMATCH:
+                return R.string.link_key_mismatch;
+            case KEY_SETUP_FAILED:
+            default:
+                return R.string.link_key_setup_failed;
+        }
     }
 
     public synchronized void setAprsRetryMessagesEnabled(boolean enabled) {
@@ -695,7 +829,7 @@ public class RadioAudioService extends Service {
             if (!forLocal) return;
             handler.post(() -> callbacks.showNotification(MESSAGE_NOTIFICATION_CHANNEL_ID,
                 MESSAGE_NOTIFICATION_TO_YOU_ID, event.getFromCallsign() + " messaged you",
-                event.getBody(), INTENT_OPEN_CHAT));
+                AirMessageText.display(event.getBody()), INTENT_OPEN_CHAT));
         }
 
         @Override public AprsController.RfTransmission submitRf(APRSPacket packet, Long requestedFrequencyHz,
@@ -942,6 +1076,7 @@ public class RadioAudioService extends Service {
             connectionStoreExecutor.shutdownNow();
             connectionStoreExecutor = null;
         }
+        headsetButtonPtt.release();
         tryToStopRadioModule();
         connectionController.stop();
         if (aprsIsClient != null) {
@@ -1258,6 +1393,34 @@ public class RadioAudioService extends Service {
             Optional.ofNullable(audioTrack).ifPresent(t -> t.setVolume(0.0f));
             radioModule.pttUp();
             callbacks.txEnded();
+        }
+    }
+
+    /** Turns the headset play/pause button into a PTT toggle while the service runs. */
+    public void setHeadsetButtonPtt(boolean enabled) {
+        headsetButtonPtt.setEnabled(enabled);
+    }
+
+    /** Press once to start transmitting, press again to stop. Runs on the main handler. */
+    private void toggleHeadsetPtt() {
+        if (getMode() == RadioMode.TX) {
+            if (physicalPttOwned) {
+                return; // The radio's own PTT button is held; let its release end TX.
+            }
+            endPtt();
+            callbacks.forcedPttEnd();
+            return;
+        }
+        if (getMode() == RadioMode.SCAN) {
+            setScanning(false, true);
+        }
+        if (getMode() != RadioMode.RX || !isTxAllowed()) {
+            Log.w(TAG, "Headset PTT ignored; transmit not allowed in mode " + getMode());
+            return;
+        }
+        startPtt();
+        if (getMode() == RadioMode.TX) {
+            callbacks.forcedPttStart();
         }
     }
 
@@ -1976,6 +2139,9 @@ public class RadioAudioService extends Service {
     }
 
     private void closePortAndReset() {
+        if (linkSecurity != null) {
+            linkSecurity.reset();
+        }
         waitingForHello = false;
         cancelHelloTimeout();
         abandonAudioFocus();
@@ -2696,6 +2862,16 @@ public class RadioAudioService extends Service {
         }
 
         handleHello(helloPayload);
+        if (linkSecurity().onHello(handshakeId, helloPayload, lastHelloEncrypted)) {
+            Log.i(TAG, handshakeLog(handshakeId, "HELLO version OK; securing the link first"));
+            return;
+        }
+        proceedWithHello(handshakeId, helloPayload);
+    }
+
+    // The rest of connection setup after HELLO, once the link is secured (or needs no securing).
+    private void proceedWithHello(int handshakeId, Protocol.Hello helloPayload) {
+        Protocol.FirmwareVersion version = helloPayload.getVersion();
         if (Protocol.RadioStatus.RADIO_STATUS_NOT_FOUND.equals(version.getRadioModuleStatus())) {
             Log.w(TAG, handshakeLog(handshakeId, "radio module not found"));
             setMode(RadioMode.BAD_FIRMWARE);
@@ -2713,6 +2889,7 @@ public class RadioAudioService extends Service {
         setScanning(false);
         radioConnected();
         updateNvsStatus(version);
+        linkSecurity().onConnected();
     }
 
     private String handshakeLog(int handshakeId, String message) {
@@ -3092,6 +3269,14 @@ public class RadioAudioService extends Service {
             codec2HasPendingInput = false;
             if (codec2TxSamples == Codec2.PCM_SAMPLES) {
                 codec2.encode(codec2TxPcm, codec2Frame);
+                FreeDvCipher cipher = freeDvTxCipher;
+                if (cipher != null) {
+                    byte[] lead = cipher.leadFrameIfNewTransmission(android.os.SystemClock.elapsedRealtime());
+                    if (lead != null) {
+                        sender.txDigital(lead);
+                    }
+                    cipher.encrypt(codec2Frame);
+                }
                 sender.txDigital(codec2Frame);
                 codec2TxSamples = 0;
             }
@@ -3170,7 +3355,16 @@ public class RadioAudioService extends Service {
                 break;
 
             case COMMAND_HELLO:
+                lastHelloEncrypted = esp32DataStreamParser.isLastFrameEncrypted();
                 handleHelloReceived(Protocol.Hello.from(param, offset, len));
+                break;
+
+            case COMMAND_LINK_HELLO:
+                linkSecurity().onLinkHelloReply(param, offset, len);
+                break;
+
+            case COMMAND_LINK_KEY_STATUS:
+                linkSecurity().onLinkKeyStatus(param, offset, len);
                 break;
 
             case COMMAND_RX_AUDIO:
@@ -3301,6 +3495,10 @@ public class RadioAudioService extends Service {
         if (!freeDv2400bEnabled || codec2 == null || param == null || !param.hasArray()
             || len != Codec2.FRAME_BYTES || offset < 0 || param.limit() < offset + len) return;
         System.arraycopy(param.array(), offset, codec2Frame, 0, Codec2.FRAME_BYTES);
+        FreeDvCipher cipher = freeDvRxCipher;
+        if (cipher != null && !cipher.decrypt(codec2Frame, android.os.SystemClock.elapsedRealtime())) {
+            return;  // First frame of an encrypted transmission: random lead-in.
+        }
         decodeAndPlayFreeDvFrame(codec2Frame);
     }
 
@@ -3515,8 +3713,19 @@ public class RadioAudioService extends Service {
      * @param text The message text to send.
      */
     public void sendChatMessage(String to, String text) {
-        // Sanitize message text
-        final String outText = text.replace('|', ' ').replace('~', ' ').replace('{', ' ');
+        AirCrypto.Keys keys = airKeys;
+        final String outText;
+        if (keys != null) {
+            // Ciphertext is base64url, which never contains the characters APRS reserves.
+            if (!AirCrypto.fitsInMessage(text)) {
+                callbacks.chatError(getString(R.string.encrypted_message_too_long, AirCrypto.MAX_MESSAGE_BYTES));
+                return;
+            }
+            outText = AirCrypto.encryptMessage(keys, text);
+        } else {
+            // Sanitize message text
+            outText = text.replace('|', ' ').replace('~', ' ').replace('{', ' ');
+        }
         final String targetCallsign = (to == null || to.trim().isEmpty()) ? "BLN1CQ" : to;
         if (callsign.trim().isEmpty()) {
             Log.d(TAG, "Error: Tried to send message with no sender callsign.");
