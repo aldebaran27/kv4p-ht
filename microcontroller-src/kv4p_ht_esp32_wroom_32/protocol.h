@@ -56,6 +56,7 @@ enum RcvCommand {
   COMMAND_HOST_LINK_HELLO = 0x10, // [hostNonce[16]] start link encryption (see linkSession.h)
   COMMAND_HOST_ENCRYPTED = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
   COMMAND_HOST_SET_LINK_KEY = 0x12, // [op, flags, key[32]?] USB or encrypted sessions only
+  COMMAND_HOST_PAIR = 0x13, // [op, ...] Bluetooth pairing, sets the link key (see linkPairing.h)
 };
 
 // Outgoing commands (ESP32 -> Android)
@@ -74,6 +75,7 @@ enum SndCommand {
   COMMAND_LINK_HELLO     = 0x10, // [status, deviceNonce[16], confirm[16]]
   COMMAND_ENCRYPTED      = 0x11, // [seq u64, AES-256-GCM(inner KISS frame), tag[16]]
   COMMAND_LINK_KEY_STATUS = 0x12, // [status, keySet, flags]
+  COMMAND_PAIR           = 0x13, // [op, status, ...] Bluetooth pairing replies (see linkPairing.h)
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name
@@ -343,7 +345,8 @@ bool linkPlaintextAllowedOut(const ProtocolSession &session, uint8_t kissCommand
   if (!protocolSessionRequiresCrypto(session)) return true;
   if (kissCommand != KISS_CMD_SETHARDWARE) return false;
   return kv4pCommand == COMMAND_HELLO || kv4pCommand == COMMAND_LINK_HELLO
-    || kv4pCommand == COMMAND_WINDOW_UPDATE || kv4pCommand == COMMAND_LINK_KEY_STATUS;
+    || kv4pCommand == COMMAND_WINDOW_UPDATE || kv4pCommand == COMMAND_LINK_KEY_STATUS
+    || kv4pCommand == COMMAND_PAIR;
 }
 
 static uint8_t linkInnerBuffer[KISS_MAX_FRAME_SIZE];
@@ -557,6 +560,8 @@ inline int kv4pVendorCommandOf(const uint8_t *frame, size_t len) {
 inline bool linkAcceptPlaintextFrame(ProtocolSession &session, const uint8_t *frame, size_t len) {
   int command = kv4pVendorCommandOf(frame, len);
   if (command == COMMAND_HOST_LINK_HELLO) return true;
+  // Pairing always starts in plaintext; linkPairing.h only acts inside the pairing window.
+  if (command == COMMAND_HOST_PAIR) return true;
   if (command == COMMAND_HOST_SET_LINK_KEY && &session == &protocolUsbSession) return true;
   if (protocolSessionRequiresCrypto(session)) return false;
   if (session.cipher.active()) {

@@ -3,7 +3,11 @@
 // Host implementation of linkCryptoPrimitives.h for native unit tests, backed
 // by OpenSSL (libcrypto). The ESP32 build uses mbedTLS instead.
 
+#include <openssl/bn.h>
+#include <openssl/ec.h>
 #include <openssl/evp.h>
+#include <openssl/obj_mac.h>
+#include <openssl/sha.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 
@@ -43,6 +47,51 @@ inline bool aes256GcmOpen(const uint8_t key[KEY_LEN], const uint8_t nonce[GCM_NO
 
 inline void randomBytes(uint8_t *out, size_t len) {
   RAND_bytes(out, (int)len);
+}
+
+inline void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]) {
+  SHA256(data, len, out);
+}
+
+// Low-level EC_GROUP/EC_POINT calls: deterministic scalars for the vector tests.
+inline bool p256Multiply(const uint8_t priv[P256_PRIV_LEN], const uint8_t *peerPub,
+                         uint8_t *pubOut, uint8_t *sharedOut) {
+  EC_GROUP *grp = EC_GROUP_new_by_curve_name(NID_X9_62_prime256v1);
+  BN_CTX *ctx = BN_CTX_new();
+  BIGNUM *d = BN_bin2bn(priv, (int)P256_PRIV_LEN, nullptr);
+  BIGNUM *x = BN_new();
+  EC_POINT *in = peerPub ? EC_POINT_new(grp) : nullptr;
+  EC_POINT *out = EC_POINT_new(grp);
+  bool ok = grp && ctx && d && x && out && !BN_is_zero(d)
+    && BN_cmp(d, EC_GROUP_get0_order(grp)) < 0;
+  if (ok && peerPub) {
+    ok = peerPub[0] == 0x04
+      && EC_POINT_oct2point(grp, in, peerPub, P256_PUB_LEN, ctx) == 1
+      && EC_POINT_is_on_curve(grp, in, ctx) == 1
+      && EC_POINT_mul(grp, out, nullptr, in, d, ctx) == 1
+      && EC_POINT_get_affine_coordinates(grp, out, x, nullptr, ctx) == 1
+      && BN_bn2binpad(x, sharedOut, (int)P256_SHARED_LEN) == (int)P256_SHARED_LEN;
+  } else if (ok) {
+    ok = EC_POINT_mul(grp, out, d, nullptr, nullptr, ctx) == 1
+      && EC_POINT_point2oct(grp, out, POINT_CONVERSION_UNCOMPRESSED, pubOut, P256_PUB_LEN, ctx)
+           == P256_PUB_LEN;
+  }
+  EC_POINT_free(out);
+  EC_POINT_free(in);
+  BN_free(x);
+  BN_clear_free(d);
+  BN_CTX_free(ctx);
+  EC_GROUP_free(grp);
+  return ok;
+}
+
+inline bool p256PublicFromPrivate(const uint8_t priv[P256_PRIV_LEN], uint8_t pub[P256_PUB_LEN]) {
+  return p256Multiply(priv, nullptr, pub, nullptr);
+}
+
+inline bool p256Shared(const uint8_t priv[P256_PRIV_LEN], const uint8_t peerPub[P256_PUB_LEN],
+                       uint8_t shared[P256_SHARED_LEN]) {
+  return p256Multiply(priv, peerPub, nullptr, shared);
 }
 
 }  // namespace kv4pcrypto

@@ -22,6 +22,20 @@ On-air encryption (digital modes only):
   voice key  = HKDF-SHA256(ikm=group, salt=None, info="kv4p air voice v1", L=32)
   voice      = ct = (pt & MASK) ^ (AES-256-ECB(voice, "KV4Pv1"||00 00||prev_ct||00)[:7] & MASK)
                MASK = ff ff ff ff ff ff f0 (FreeDV 2400B carries 52 bits)
+
+Bluetooth pairing (sets the link key without USB; see docs/link-pairing.md):
+  window   = 2 min after power-on, or 2 min after holding a radio button 5 s
+             while no phone is connected
+  host     -> PAIR COMMIT  commit = SHA-256("kv4p pair commit v1" || host_pub)
+  device   -> PAIR KEY     device_pub            (P-256, uncompressed, 65 bytes)
+  host     -> PAIR REVEAL  host_pub              (device checks the commitment)
+  shared   = ECDH(P-256) x-coordinate (32 bytes)
+  keys     = HKDF-SHA256(ikm=shared, salt=host_pub||device_pub, info="kv4p pair v1", L=96)
+             -> link_key(32) | sas_key(32) | confirm_key(32)
+  colours  = HMAC-SHA256(sas_key, "kv4p pair sas v1")[0:2] as big-endian u16, mod 1296,
+             as 4 base-6 digits, most significant first:
+             0 red, 1 green, 2 blue, 3 yellow, 4 purple, 5 white
+  confirm  = HMAC-SHA256(confirm_key, "kv4p pair host confirm v1")[:16]
 """
 import base64
 import hashlib
@@ -76,6 +90,44 @@ def voice_encrypt(voice_key, prev, frame):
     return bytes((f & m) ^ k for f, m, k in zip(frame, MASK, ks))
 
 
+COLOURS = ["red", "green", "blue", "yellow", "purple", "white"]
+
+
+def p256_public(priv):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    key = ec.derive_private_key(int.from_bytes(priv, "big"), ec.SECP256R1())
+    return key.public_key().public_bytes(serialization.Encoding.X962,
+                                         serialization.PublicFormat.UncompressedPoint)
+
+
+def p256_shared(priv, peer_pub):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.derive_private_key(int.from_bytes(priv, "big"), ec.SECP256R1())
+    peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), peer_pub)
+    return key.exchange(ec.ECDH(), peer)
+
+
+def pair_commit(host_pub):
+    return hashlib.sha256(b"kv4p pair commit v1" + host_pub).digest()
+
+
+def pair_keys(shared, host_pub, device_pub):
+    okm = hkdf(shared, host_pub + device_pub, b"kv4p pair v1", 96)
+    return okm[:32], okm[32:64], okm[64:]
+
+
+def pair_colours(sas_key):
+    mac = hmac.new(sas_key, b"kv4p pair sas v1", hashlib.sha256).digest()
+    n = int.from_bytes(mac[:2], "big") % 1296
+    digits = [(n // 216) % 6, (n // 36) % 6, (n // 6) % 6, n % 6]
+    return digits
+
+
+def pair_confirm(confirm_key):
+    return hmac.new(confirm_key, b"kv4p pair host confirm v1", hashlib.sha256).digest()[:16]
+
+
 def fingerprint(key):
     d = hmac.new(key, b"kv4p key fingerprint", hashlib.sha256).digest()[:4].hex().upper()
     return d[:4] + "-" + d[4:]
@@ -115,3 +167,20 @@ if __name__ == "__main__":
     print("voice.c1 =", hx(c1))
     print("voice.c2 =", hx(c2))
     print("air.fingerprint =", fingerprint(raw))
+
+    host_priv = bytes(range(1, 33))
+    device_priv = bytes(range(0x21, 0x41))
+    host_pub = p256_public(host_priv)
+    device_pub = p256_public(device_priv)
+    print("pair.host_pub =", hx(host_pub))
+    print("pair.device_pub =", hx(device_pub))
+    print("pair.commit =", hx(pair_commit(host_pub)))
+    shared = p256_shared(host_priv, device_pub)
+    assert shared == p256_shared(device_priv, host_pub)
+    print("pair.shared =", hx(shared))
+    link, sas, conf = pair_keys(shared, host_pub, device_pub)
+    print("pair.link_key =", hx(link))
+    print("pair.sas_key =", hx(sas))
+    print("pair.confirm_key =", hx(conf))
+    print("pair.colours =", pair_colours(sas), [COLOURS[d] for d in pair_colours(sas)])
+    print("pair.confirm =", hx(pair_confirm(conf)))

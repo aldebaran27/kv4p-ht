@@ -27,9 +27,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // After the reply both sides switch this session to COMMAND_ENCRYPTED frames
 // and the device re-sends HELLO, now encrypted and with the full device state.
 //
+// Pairing over Bluetooth, inside a window that needs physical presence: see linkPairing.h.
+//
 // Key management (USB, or a session that is already encrypted):
 //   host   -> COMMAND_HOST_SET_LINK_KEY  op, flags[, key[32]]
 //   device -> COMMAND_LINK_KEY_STATUS    status, keySet, flags
+
+#include "linkPairing.h"
 
 static constexpr uint8_t LINK_STATUS_OK = 0;
 static constexpr uint8_t LINK_STATUS_NO_KEY = 1;
@@ -60,6 +64,7 @@ inline uint8_t linkKeyFlags() {
 }
 
 inline void linkResetSession(ProtocolSession &session) {
+  linkPairingSessionClosed(session);
   session.cipher.reset();
   session.pendingHello = false;
   session.lastFrameEncrypted = false;
@@ -139,6 +144,9 @@ bool linkHandleCommand(ProtocolSession &session, uint8_t command, const uint8_t 
       return true;
     case COMMAND_HOST_SET_LINK_KEY:
       linkHandleSetKey(session, params, len);
+      return true;
+    case COMMAND_HOST_PAIR:
+      linkHandlePair(session, params, len);
       return true;
     case COMMAND_HOST_ENCRYPTED:
       return true;  // Unwrapped by KissParser; never dispatched as a command.

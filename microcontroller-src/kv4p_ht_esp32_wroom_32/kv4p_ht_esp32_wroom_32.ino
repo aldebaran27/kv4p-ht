@@ -401,6 +401,7 @@ void setup() {
   boardSetup();
   loadPersistedRadioState();
   linkKeyStoreLoad();
+  linkPairingBoardHasButton = hw.features.hasPhysPTT;
   protocolSessionHelloSender = &sendSessionHello;
   // Communication with Android via USB cable
   Serial.setRxBufferSize(USB_BUFFER_SIZE);
@@ -790,6 +791,9 @@ void loop() {
   debugLoop();
   ledLoop();
   buttonsLoop();
+  // Any connected host makes the buttons PTT, so they must not open pairing then.
+  linkPairingLoop(isPhysPtt1Down || isPhysPtt2Down,
+                  protocolHasBleSession() || protocolHasBtSession() || protocolUsbSession.hostActivitySeen);
   protocolLoop();
   usbHostLoop();
   bluetoothLoop();

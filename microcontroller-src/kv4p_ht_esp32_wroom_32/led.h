@@ -31,6 +31,22 @@ const RGBColor COLOR_APRS_RX = {32, 0, 32};
 const RGBColor COLOR_BLACK = {0, 0, 0};
 const uint32_t APRS_LED_PULSE_MS = 300;
 
+// Bluetooth pairing (defined in linkPairing.h, included later via protocol.h).
+extern bool ledPairingActive;
+extern uint8_t ledPairingColours[4];
+extern uint32_t ledPairingStartedMs;
+extern uint32_t ledPairingFlashUntilMs;
+
+// Pairing colours, in the order of kv4pcrypto::pairColours(): red, green, blue,
+// yellow, purple, white. Bright and far apart so they're easy to tell apart.
+const RGBColor PAIRING_COLOURS[6] = {
+  {96, 0, 0}, {0, 96, 0}, {0, 0, 96}, {96, 64, 0}, {64, 0, 96}, {64, 64, 64},
+};
+const uint32_t PAIRING_COLOUR_MS = 700;
+const uint32_t PAIRING_GAP_MS = 200;
+const uint32_t PAIRING_PAUSE_MS = 1600;
+const RGBColor COLOR_PAIRING_WINDOW = {64, 64, 64};
+
 RGBColor ledPulseColor = COLOR_BLACK;
 uint32_t ledPulseUntil = 0;
 bool ledPulseBuiltinOn = false;
@@ -40,6 +56,24 @@ void neopixelColor(const RGBColor &c, uint8_t bright = 255) {
   uint8_t green = (uint16_t(c.green) * bright + 128) >> 8;
   uint8_t blue = (uint16_t(c.blue) * bright + 128) >> 8;
   neopixelWrite(hw.pins.pinPixels, red, green, blue);
+}
+
+// Shows the four colours with short gaps, then a longer pause, repeating.
+bool showPairingLED(uint32_t now) {
+  if ((int32_t)(ledPairingFlashUntilMs - now) > 0) {
+    neopixelColor(COLOR_PAIRING_WINDOW);
+    return true;
+  }
+  if (!ledPairingActive) return false;
+  const uint32_t slot = PAIRING_COLOUR_MS + PAIRING_GAP_MS;
+  uint32_t t = (now - ledPairingStartedMs) % (4 * slot + PAIRING_PAUSE_MS);
+  uint32_t index = t / slot;
+  if (index < 4 && t % slot < PAIRING_COLOUR_MS) {
+    neopixelColor(PAIRING_COLOURS[ledPairingColours[index] % 6]);
+  } else {
+    neopixelColor(COLOR_BLACK);
+  }
+  return true;
 }
 
 void pulseLED(const RGBColor &c, bool builtinOn = false) {
@@ -76,6 +110,10 @@ void inline showLEDs() {
   // * it's been more than update_every ms since we've last set the LEDs.
   if (now >= next_time) {
     next_time = now + update_every;
+    if (showPairingLED(now)) {
+      digitalWrite(hw.pins.pinLed, LOW);
+      return;
+    }
     if ((int32_t)(ledPulseUntil - now) > 0) {
       digitalWrite(hw.pins.pinLed, ledPulseBuiltinOn ? HIGH : LOW);
       neopixelColor(ledPulseColor);

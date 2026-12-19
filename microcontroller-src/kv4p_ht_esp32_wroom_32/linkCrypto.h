@@ -241,4 +241,63 @@ private:
   ReplayWindow _rx;
 };
 
+// ---- Bluetooth pairing (see linkPairing.h; tools/crypto_vectors.py) ----
+
+static constexpr size_t PAIR_COMMIT_LEN = SHA256_LEN;
+static constexpr size_t PAIR_CONFIRM_LEN = 16;
+static constexpr size_t PAIR_COLOURS = 4;
+
+// commit = SHA-256("kv4p pair commit v1" || hostPub)
+inline void pairCommit(const uint8_t hostPub[P256_PUB_LEN], uint8_t out[PAIR_COMMIT_LEN]) {
+  static const char LABEL[] = "kv4p pair commit v1";
+  uint8_t buf[sizeof(LABEL) - 1 + P256_PUB_LEN];
+  memcpy(buf, LABEL, sizeof(LABEL) - 1);
+  memcpy(buf + sizeof(LABEL) - 1, hostPub, P256_PUB_LEN);
+  sha256(buf, sizeof(buf), out);
+}
+
+struct PairKeys {
+  uint8_t linkKey[KEY_LEN];
+  uint8_t sasKey[KEY_LEN];
+  uint8_t confirmKey[KEY_LEN];
+};
+
+// keys = HKDF-SHA256(ikm=shared, salt=hostPub||devicePub, info="kv4p pair v1", L=96)
+inline void pairDeriveKeys(const uint8_t shared[P256_SHARED_LEN], const uint8_t hostPub[P256_PUB_LEN],
+                           const uint8_t devicePub[P256_PUB_LEN], PairKeys &keys) {
+  static const char INFO[] = "kv4p pair v1";
+  uint8_t salt[2 * P256_PUB_LEN];
+  memcpy(salt, hostPub, P256_PUB_LEN);
+  memcpy(salt + P256_PUB_LEN, devicePub, P256_PUB_LEN);
+  uint8_t okm[3 * KEY_LEN];
+  hkdfSha256(salt, sizeof(salt), shared, P256_SHARED_LEN, (const uint8_t *)INFO, sizeof(INFO) - 1,
+             okm, sizeof(okm));
+  memcpy(keys.linkKey, okm, KEY_LEN);
+  memcpy(keys.sasKey, okm + KEY_LEN, KEY_LEN);
+  memcpy(keys.confirmKey, okm + 2 * KEY_LEN, KEY_LEN);
+  secureZero(okm, sizeof(okm));
+}
+
+// Four colours, each 0..5 (red, green, blue, yellow, purple, white): the first
+// two bytes of HMAC(sasKey, "kv4p pair sas v1") as a big-endian number mod 1296,
+// written as four base-6 digits, most significant first.
+inline void pairColours(const uint8_t sasKey[KEY_LEN], uint8_t colours[PAIR_COLOURS]) {
+  static const char LABEL[] = "kv4p pair sas v1";
+  uint8_t mac[SHA256_LEN];
+  hmacSha256(sasKey, KEY_LEN, (const uint8_t *)LABEL, sizeof(LABEL) - 1, mac);
+  uint32_t n = (((uint32_t)mac[0] << 8) | mac[1]) % 1296;
+  colours[0] = (uint8_t)((n / 216) % 6);
+  colours[1] = (uint8_t)((n / 36) % 6);
+  colours[2] = (uint8_t)((n / 6) % 6);
+  colours[3] = (uint8_t)(n % 6);
+}
+
+// confirm = HMAC(confirmKey, "kv4p pair host confirm v1")[0:16]
+inline void pairHostConfirm(const uint8_t confirmKey[KEY_LEN], uint8_t out[PAIR_CONFIRM_LEN]) {
+  static const char LABEL[] = "kv4p pair host confirm v1";
+  uint8_t mac[SHA256_LEN];
+  hmacSha256(confirmKey, KEY_LEN, (const uint8_t *)LABEL, sizeof(LABEL) - 1, mac);
+  memcpy(out, mac, PAIR_CONFIRM_LEN);
+}
+
 }  // namespace kv4pcrypto

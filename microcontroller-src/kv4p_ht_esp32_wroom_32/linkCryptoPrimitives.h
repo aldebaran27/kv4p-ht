@@ -47,12 +47,29 @@ bool aes256GcmOpen(const uint8_t key[KEY_LEN], const uint8_t nonce[GCM_NONCE_LEN
 
 void randomBytes(uint8_t *out, size_t len);
 
+void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]);
+
+// P-256 (secp256r1) for Bluetooth pairing (linkPairing.h). Public keys are
+// uncompressed points: 0x04 || X(32) || Y(32).
+static constexpr size_t P256_PRIV_LEN = 32;
+static constexpr size_t P256_PUB_LEN = 65;
+static constexpr size_t P256_SHARED_LEN = 32;
+
+// Computes the public key for a private scalar; false if the scalar is invalid.
+bool p256PublicFromPrivate(const uint8_t priv[P256_PRIV_LEN], uint8_t pub[P256_PUB_LEN]);
+
+// ECDH: the x-coordinate of priv * peerPub. False if peerPub isn't a valid point.
+bool p256Shared(const uint8_t priv[P256_PRIV_LEN], const uint8_t peerPub[P256_PUB_LEN],
+                uint8_t shared[P256_SHARED_LEN]);
+
 }  // namespace kv4pcrypto
 
 #if defined(PIO_NATIVE_TEST)
 #include "kv4pNativeCrypto.h"
 #else
 #include <esp_system.h>
+#include <mbedtls/ecdh.h>
+#include <mbedtls/ecp.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/md.h>
 
@@ -99,5 +116,72 @@ inline void randomBytes(uint8_t *out, size_t len) {
   }
 }
 
+inline void sha256(const uint8_t *data, size_t len, uint8_t out[SHA256_LEN]) {
+  mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), data, len, out);
+}
+
+// mbedTLS wants an RNG for scalar blinding; the hardware RNG serves.
+inline int mbedtlsRng(void *, unsigned char *out, size_t len) {
+  randomBytes(out, len);
+  return 0;
+}
+
+inline bool p256PublicFromPrivate(const uint8_t priv[P256_PRIV_LEN], uint8_t pub[P256_PUB_LEN]) {
+  mbedtls_ecp_group grp;
+  mbedtls_mpi d;
+  mbedtls_ecp_point q;
+  mbedtls_ecp_group_init(&grp);
+  mbedtls_mpi_init(&d);
+  mbedtls_ecp_point_init(&q);
+  size_t olen = 0;
+  bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0
+    && mbedtls_mpi_read_binary(&d, priv, P256_PRIV_LEN) == 0
+    && mbedtls_ecp_check_privkey(&grp, &d) == 0
+    && mbedtls_ecp_mul(&grp, &q, &d, &grp.G, mbedtlsRng, nullptr) == 0
+    && mbedtls_ecp_point_write_binary(&grp, &q, MBEDTLS_ECP_PF_UNCOMPRESSED, &olen, pub,
+                                      P256_PUB_LEN) == 0
+    && olen == P256_PUB_LEN;
+  mbedtls_ecp_point_free(&q);
+  mbedtls_mpi_free(&d);
+  mbedtls_ecp_group_free(&grp);
+  return ok;
+}
+
+inline bool p256Shared(const uint8_t priv[P256_PRIV_LEN], const uint8_t peerPub[P256_PUB_LEN],
+                       uint8_t shared[P256_SHARED_LEN]) {
+  mbedtls_ecp_group grp;
+  mbedtls_mpi d, z;
+  mbedtls_ecp_point q;
+  mbedtls_ecp_group_init(&grp);
+  mbedtls_mpi_init(&d);
+  mbedtls_mpi_init(&z);
+  mbedtls_ecp_point_init(&q);
+  bool ok = peerPub[0] == 0x04
+    && mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0
+    && mbedtls_mpi_read_binary(&d, priv, P256_PRIV_LEN) == 0
+    && mbedtls_ecp_point_read_binary(&grp, &q, peerPub, P256_PUB_LEN) == 0
+    && mbedtls_ecp_check_pubkey(&grp, &q) == 0
+    && mbedtls_ecdh_compute_shared(&grp, &z, &q, &d, mbedtlsRng, nullptr) == 0
+    && mbedtls_mpi_write_binary(&z, shared, P256_SHARED_LEN) == 0;
+  mbedtls_ecp_point_free(&q);
+  mbedtls_mpi_free(&z);
+  mbedtls_mpi_free(&d);
+  mbedtls_ecp_group_free(&grp);
+  return ok;
+}
+
 }  // namespace kv4pcrypto
 #endif
+
+namespace kv4pcrypto {
+
+// A fresh random key pair.
+inline bool p256Generate(uint8_t priv[P256_PRIV_LEN], uint8_t pub[P256_PUB_LEN]) {
+  for (int attempt = 0; attempt < 8; attempt++) {
+    randomBytes(priv, P256_PRIV_LEN);
+    if (p256PublicFromPrivate(priv, pub)) return true;
+  }
+  return false;
+}
+
+}  // namespace kv4pcrypto
