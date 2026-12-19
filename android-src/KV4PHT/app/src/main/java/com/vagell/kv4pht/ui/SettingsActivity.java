@@ -359,6 +359,7 @@ public class SettingsActivity extends AppCompatActivity {
                 String mhz = getString(R.string.mhz);
                 setTextIfPresent(settings, AppSetting.SETTING_CALLSIGN, R.id.callsignTextInputEditText);
                 setSwitchIfPresent(settings, AppSetting.SETTING_STICKY_PTT, R.id.stickyPTTSwitch);
+                setSwitchIfPresent(settings, AppSetting.SETTING_HEADSET_BUTTON_PTT, R.id.headsetButtonPttSwitch);
                 setPhysicalButtonAction(R.id.physicalButton1Action,
                     settings.get(PhysicalButtonSetting.BUTTON_1));
                 setPhysicalButtonAction(R.id.physicalButton2Action,
@@ -541,6 +542,7 @@ public class SettingsActivity extends AppCompatActivity {
         attachTextView(R.id.max70cmFreqTextView, text -> setMax70cmTxFreq(extractPrefix(text)));
         attachTextView(R.id.micGainBoostTextView, this::setMicGainBoost);
         attachSwitch(R.id.stickyPTTSwitch, this::setStickyPTT);
+        attachSwitch(R.id.headsetButtonPttSwitch, this::setHeadsetButtonPtt);
         attachPhysicalButtonAction(R.id.physicalButton1Action, PhysicalButtonSetting.BUTTON_1);
         attachPhysicalButtonAction(R.id.physicalButton2Action, PhysicalButtonSetting.BUTTON_2);
         attachSwitch(R.id.noAnimationsSwitch, this::setNoAnimations);
@@ -695,6 +697,10 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void setStickyPTT(boolean enabled) {
         saveAppSettingAsync(AppSetting.SETTING_STICKY_PTT, Boolean.toString(enabled));
+    }
+
+    private void setHeadsetButtonPtt(boolean enabled) {
+        saveAppSettingAsync(AppSetting.SETTING_HEADSET_BUTTON_PTT, Boolean.toString(enabled));
     }
 
     private void setNoAnimations(boolean enabled) {
