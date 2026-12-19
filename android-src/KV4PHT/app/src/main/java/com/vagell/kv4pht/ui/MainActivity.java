@@ -150,6 +150,29 @@ public class MainActivity extends AppCompatActivity {
     // The main service that handles USB with the ESP32, incoming and outgoing audio, data, etc.
     private RadioAudioService radioAudioService = null;
     private final LinkPairingDialogs linkPairingDialogs = new LinkPairingDialogs(this, () -> radioAudioService);
+    private androidx.appcompat.app.AlertDialog firmwareOtaDialog;
+    private android.widget.ProgressBar firmwareOtaBar;
+
+    private void showFirmwareOtaProgress(int percent) {
+        if (firmwareOtaDialog == null) {
+            firmwareOtaBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            firmwareOtaBar.setMax(100);
+            int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+            firmwareOtaBar.setPadding(pad, pad / 2, pad, 0);
+            firmwareOtaDialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.firmware_ota_title)
+                .setMessage(getString(R.string.firmware_ota_sending, 0))
+                .setView(firmwareOtaBar)
+                .setCancelable(false)
+                .setNegativeButton(android.R.string.cancel, (d, w) -> {
+                    firmwareOtaDialog = null;
+                    if (radioAudioService != null) radioAudioService.cancelFirmwareUpdate();
+                })
+                .show();
+        }
+        firmwareOtaBar.setProgress(percent);
+        firmwareOtaDialog.setMessage(getString(R.string.firmware_ota_sending, percent));
+    }
     private boolean aprsMessagesObserved;
     private boolean aprsAutoFollow = true;
     private boolean aprsUserScrolling;
@@ -558,6 +581,26 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void linkPairingFinished(boolean paired, String message) {
                     runOnUiThread(() -> linkPairingDialogs.finished(paired, message));
+                }
+
+                @Override
+                public void firmwareOtaProgress(int percent) {
+                    runOnUiThread(() -> showFirmwareOtaProgress(percent));
+                }
+
+                @Override
+                public void firmwareOtaFinished(boolean ok, String message) {
+                    runOnUiThread(() -> {
+                        if (firmwareOtaDialog != null) {
+                            firmwareOtaDialog.dismiss();
+                            firmwareOtaDialog = null;
+                        }
+                        new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                            .setTitle(R.string.firmware_ota_title)
+                            .setMessage(message)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+                    });
                 }
 
                 @Override

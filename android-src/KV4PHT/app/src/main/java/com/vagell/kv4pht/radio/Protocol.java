@@ -79,7 +79,8 @@ public final class Protocol {
         COMMAND_HOST_LINK_HELLO(0x10), // [hostNonce[16]]
         COMMAND_HOST_ENCRYPTED(0x11),  // [seq u64, AES-256-GCM(inner frame), tag[16]]
         COMMAND_HOST_SET_LINK_KEY(0x12), // [op, flags, key[32]?]
-        COMMAND_HOST_PAIR(0x13); // [op, ...] Bluetooth pairing (see crypto/LinkPairing.java)
+        COMMAND_HOST_PAIR(0x13), // [op, ...] Bluetooth pairing (see crypto/LinkPairing.java)
+        COMMAND_HOST_OTA(0x14); // [op, ...] firmware update (see FirmwareOtaController)
         private final int value;
         SndCommand(int value) {
             this.value = value;
@@ -102,7 +103,8 @@ public final class Protocol {
         COMMAND_LINK_HELLO(0x10),       // [status, deviceNonce[16], confirm[16]]
         COMMAND_ENCRYPTED(0x11),        // unwrapped by KissParser, never delivered
         COMMAND_LINK_KEY_STATUS(0x12),  // [status, keySet, flags]
-        COMMAND_PAIR(0x13);             // [op, status, ...] Bluetooth pairing replies
+        COMMAND_PAIR(0x13),             // [op, status, ...] Bluetooth pairing replies
+        COMMAND_OTA(0x14);              // [op, status, ...] firmware update replies
         private static final RcvCommand[] VALUES = values();
         private final int value;
         RcvCommand(int value) {
@@ -480,6 +482,16 @@ public final class Protocol {
         /** Starts a link-encryption handshake. Call with no link cipher set. */
         public void sendLinkHello(byte[] hostNonce) {
             sendKv4pVendorFrame(SndCommand.COMMAND_HOST_LINK_HELLO, hostNonce, hostNonce.length);
+        }
+
+        /** Sends one firmware-update message; waits briefly for flow-control credit. */
+        public void sendOta(byte[] payload) {
+            byte[] frame;
+            synchronized (this) {
+                int frameSize = encodeKv4pVendorFrame(SndCommand.COMMAND_HOST_OTA.getValue(), payload, payload.length);
+                frame = Arrays.copyOf(kissEncodeBuffer, frameSize);
+            }
+            writeEncodedFrame(frame, FLOW_CONTROL_WAIT_MS);
         }
 
         /** Sends one Bluetooth pairing message (see crypto/LinkPairing.java). */

@@ -603,6 +603,14 @@
                     android:text="@string/link_pairing_button"
                     android:visibility="gone"/>
 
+                <Button
+                    android:id="@+id/firmwareOtaButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/firmware_ota_button"
+                    android:visibility="gone"/>
+
                 <Switch
                     android:id="@+id/airEncryptionSwitch"
                     android:layout_width="match_parent"

@@ -570,6 +570,20 @@ public class SettingsActivity extends AppCompatActivity {
                 }
             });
         }
+        View otaButton = findViewById(R.id.firmwareOtaButton);
+        if (otaButton != null) {
+            otaButton.setOnClickListener(v -> new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.firmware_ota_title)
+                .setMessage(R.string.firmware_ota_confirm)
+                .setPositiveButton(R.string.firmware_ota_start, (d, w) -> {
+                    if (radioAudioService != null) {
+                        radioAudioService.startFirmwareUpdateOverLink();
+                        finish(); // progress shows on the main screen
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show());
+        }
         attachSwitch(R.id.linkRequireBluetoothSwitch, enabled -> applyLinkEncryption());
         attachSwitch(R.id.airEncryptionSwitch, this::onAirEncryptionSwitched);
     }
@@ -702,6 +716,12 @@ public class SettingsActivity extends AppCompatActivity {
             // Pairing sets (or replaces) the key over Bluetooth; it needs a connected radio.
             pairButton.setVisibility(radioAudioService != null && radioAudioService.isRadioConnected()
                 ? View.VISIBLE : View.GONE);
+        }
+        View otaButton = findViewById(R.id.firmwareOtaButton);
+        if (otaButton != null) {
+            // Updates need the encrypted link (a paired phone).
+            otaButton.setVisibility(radioAudioService != null && radioAudioService.isRadioConnected()
+                && radioAudioService.isLinkEncrypted() ? View.VISIBLE : View.GONE);
         }
         if (radioAudioService != null && radioAudioService.isLinkEncrypted()) {
             linkStatus.setText(R.string.link_encryption_on);

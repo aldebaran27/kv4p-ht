@@ -374,6 +374,8 @@ public class RadioAudioService extends Service {
         /** Show these colours (0..5, see LinkPairing.COLOUR_ARGB) for the user to compare. */
         default void linkPairingColours(int[] colours, boolean needsButton, boolean buttonReminder) {}
         default void linkPairingFinished(boolean paired, String message) {}
+        default void firmwareOtaProgress(int percent) {}
+        default void firmwareOtaFinished(boolean ok, String message) {}
         default void beaconNowRequested() {}
         default void setRadioType(RadioModuleType ratioType) {}
         default void showNotification(String notificationChannelId, int notificationTypeId, String title, String message, String tapIntentName) {}
@@ -452,6 +454,69 @@ public class RadioAudioService extends Service {
             AirMessageText.setUndecryptableLabel(getString(R.string.encrypted_message_unreadable));
         }
         return secretStore;
+    }
+
+    private FirmwareOtaController firmwareOta;
+
+    private synchronized FirmwareOtaController firmwareOta() {
+        if (firmwareOta == null) {
+            firmwareOta = new FirmwareOtaController(new FirmwareOtaController.Host() {
+                @Override public Protocol.Sender sender() { return hostToEsp32; }
+                @Override public void postDelayed(Runnable task, long delayMs) { handler.postDelayed(task, delayMs); }
+                @Override public void cancel(Runnable task) { handler.removeCallbacks(task); }
+                @Override public void onProgress(int percent) { callbacks.firmwareOtaProgress(percent); }
+                @Override public void onFinished() {
+                    callbacks.firmwareOtaFinished(true, getString(R.string.firmware_ota_done));
+                }
+                @Override public void onFailed(FirmwareOtaController.Problem problem) {
+                    callbacks.firmwareOtaFinished(false, getString(firmwareOtaMessage(problem)));
+                }
+            });
+        }
+        return firmwareOta;
+    }
+
+    private static int firmwareOtaMessage(FirmwareOtaController.Problem problem) {
+        switch (problem) {
+            case UNSUPPORTED: return R.string.firmware_ota_unsupported;
+            case NOT_AUTHORIZED: return R.string.firmware_ota_not_authorized;
+            case BUSY: return R.string.firmware_ota_busy;
+            case TOO_LARGE: return R.string.firmware_ota_too_large;
+            case FLASH_ERROR: return R.string.firmware_ota_flash_error;
+            case TIMEOUT: return R.string.firmware_ota_timeout;
+            case DISCONNECTED: return R.string.firmware_ota_disconnected;
+            case VERIFY_FAILED:
+            default: return R.string.firmware_ota_verify_failed;
+        }
+    }
+
+    /** Sends the firmware bundled with this app to the connected radio over the link. */
+    public void startFirmwareUpdateOverLink() {
+        handler.post(() -> {
+            if (!isLinkEncrypted()) {
+                callbacks.firmwareOtaFinished(false, getString(R.string.firmware_ota_not_authorized));
+                return;
+            }
+            byte[] image;
+            try {
+                image = com.vagell.kv4pht.firmware.FirmwareUtils.bundledAppImage(getApplicationContext());
+            } catch (RuntimeException e) {
+                callbacks.firmwareOtaFinished(false, getString(R.string.firmware_ota_verify_failed));
+                return;
+            }
+            firmwareOta().start(image);
+        });
+    }
+
+    public void cancelFirmwareUpdate() {
+        handler.post(() -> {
+            if (firmwareOta != null) firmwareOta.abort();
+        });
+    }
+
+    public boolean isFirmwareUpdating() {
+        FirmwareOtaController c = firmwareOta;
+        return c != null && c.isActive();
     }
 
     private synchronized LinkSecurityController linkSecurity() {
@@ -2213,6 +2278,9 @@ public class RadioAudioService extends Service {
     private void closePortAndReset() {
         if (linkSecurity != null) {
             linkSecurity.reset();
+            if (firmwareOta != null) {
+                firmwareOta.onDisconnected();
+            }
         }
         waitingForHello = false;
         cancelHelloTimeout();
@@ -3441,6 +3509,10 @@ public class RadioAudioService extends Service {
 
             case COMMAND_PAIR:
                 linkSecurity().onPairReply(param, offset, len);
+                break;
+
+            case COMMAND_OTA:
+                firmwareOta().onReply(param, offset, len);
                 break;
 
             case COMMAND_RX_AUDIO:
