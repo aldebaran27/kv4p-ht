@@ -17,6 +17,7 @@ let package = Package(
             name: "Codec2",
             cSettings: [
                 .define("NDEBUG"),
+                .define("GIT_HASH", to: "\"e39d3f9\""), // upstream commit, normally set by CMake
                 .unsafeFlags(["-w"]), // upstream code; don't drown our warnings
             ]
         ),
