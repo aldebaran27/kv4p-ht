@@ -1,0 +1,79 @@
+name: iOS Build
+
+on:
+  push:
+    branches:
+      - ios-app
+      - main
+    paths:
+      - 'ios-src/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    paths:
+      - 'ios-src/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios-src
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Protocol unit tests (KV4PKit)
+        working-directory: ios-src/KV4PKit
+        run: swift test
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen
+
+      - name: Build app for iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KV4PHT.xcodeproj \
+            -scheme KV4PHT \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned app for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KV4PHT.xcodeproj \
+            -scheme KV4PHT \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned app
+        run: |
+          APP=build/device/Build/Products/Release-iphoneos/KV4PHT.app
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          (cd dist && zip -qry KV4PHT-unsigned.ipa Payload)
+
+      - name: Upload unsigned app
+        uses: actions/upload-artifact@v4
+        with:
+          name: KV4PHT-unsigned-ipa
+          path: ios-src/dist/KV4PHT-unsigned.ipa
+          retention-days: 14

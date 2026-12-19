@@ -17,6 +17,7 @@ targets:
       - KV4PHT
     dependencies:
       - package: KV4PKit
+    scheme: {}   # shared scheme so CI can run `xcodebuild -scheme KV4PHT`
     info:
       path: KV4PHT/Info.plist
       properties:
