@@ -1,3 +1,7 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
 /// The protocol side of one connection to a kv4p HT radio: parses what the
 /// radio sends, keeps the desired state, applies flow control and encodes voice.
 /// It doesn't know about Bluetooth or audio hardware; the app feeds it bytes
