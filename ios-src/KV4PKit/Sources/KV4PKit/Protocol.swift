@@ -10,6 +10,7 @@ public enum HostCommand: UInt8 {
     case encrypted = 0x11
     case setLinkKey = 0x12
     case pair = 0x13             // Bluetooth pairing (see LinkPairing)
+    case ota = 0x14              // firmware update (see FirmwareUpdate)
 }
 
 public enum DeviceCommand: UInt8 {
@@ -23,6 +24,7 @@ public enum DeviceCommand: UInt8 {
     case encrypted = 0x11
     case linkKeyStatus = 0x12
     case pair = 0x13
+    case ota = 0x14
 }
 
 /// Bits shared by HostDesiredState.flags and DeviceState.flags.

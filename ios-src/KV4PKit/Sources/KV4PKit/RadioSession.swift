@@ -29,6 +29,11 @@ public final class RadioSession {
         case pairing(PairingEvent)
         /// The radio's answer to a key change: whether it has a key and requires encryption.
         case linkKeyStatus(ok: Bool, keySet: Bool, requireBluetooth: Bool)
+        /// Firmware update progress, 0...100.
+        case firmwareProgress(Int)
+        /// The radio accepted the new firmware and is restarting into it.
+        case firmwareUpdated
+        case firmwareUpdateFailed(FirmwareUpdate.Problem)
     }
 
     public enum PairingEvent: Equatable {
@@ -155,6 +160,8 @@ public final class RadioSession {
         lastDeviceState = nil
         handshake = nil
         linkHello = nil
+        if let update = firmwareUpdate, update.isActive { update.disconnected() }
+        firmwareUpdate = nil
         #if canImport(CryptoKit)
         pairing = nil
         #endif
@@ -213,6 +220,8 @@ public final class RadioSession {
             onEvent(.linkKeyStatus(ok: payload[0] == 0, keySet: payload[1] != 0, requireBluetooth: payload[2] & 1 != 0))
         case .pair:
             handlePairReply(payload, now: now)
+        case .ota:
+            firmwareUpdate?.handleReply(payload, now: now)
         case .windowUpdate:
             guard let size = WindowUpdate.size(payload) else { return }
             window += Int(size)
@@ -411,6 +420,37 @@ public final class RadioSession {
         #endif
     }
 
+    // MARK: Firmware update (only over an encrypted link)
+
+    private var firmwareUpdate: FirmwareUpdate?
+    public var isUpdatingFirmware: Bool { firmwareUpdate?.isActive ?? false }
+
+    /// Sends a firmware image (an ESP32 app .bin) to the radio. The radio checks it
+    /// and its SHA-256, restarts into it, and rolls back if it fails to start.
+    public func startFirmwareUpdate(_ image: [UInt8], now: Double) {
+        guard isLinkEncrypted else {
+            onEvent(.firmwareUpdateFailed(.notAuthorized))
+            return
+        }
+        let update = FirmwareUpdate(
+            send: { [weak self] payload in
+                guard let self else { return }
+                let frame = self.wireVendor(.ota, payload)
+                self.window -= frame.count
+                self.send(frame)
+            },
+            onProgress: { [weak self] in self?.onEvent(.firmwareProgress($0)) },
+            onFinished: { [weak self] in self?.onEvent(.firmwareUpdated) },
+            onFailed: { [weak self] in self?.onEvent(.firmwareUpdateFailed($0)) })
+        firmwareUpdate = update
+        update.start(image, now: now)
+    }
+
+    public func cancelFirmwareUpdate() {
+        firmwareUpdate?.abort()
+        firmwareUpdate = nil
+    }
+
     // MARK: Key management (only over an encrypted link)
 
     /// Requires (or stops requiring) encryption for Bluetooth connections to this radio.
@@ -479,6 +519,7 @@ public final class RadioSession {
             handshake = nil
             onEvent(.linkKeyRejected(radioName: h.hello.name))
         }
+        firmwareUpdate?.tick(now: now)
         #if canImport(CryptoKit)
         if let p = pairing, now > p.deadline {
             pairing = nil

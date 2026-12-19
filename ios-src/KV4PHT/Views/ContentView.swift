@@ -22,6 +22,10 @@ struct ContentView: View {
                                     set: { if !$0 { radio.closePairing() } })) {
             PairingView().environmentObject(radio)
         }
+        .sheet(isPresented: Binding(get: { radio.firmwareScreen != nil },
+                                    set: { if !$0 { radio.firmwareScreen = nil } })) {
+            FirmwareUpdateView().environmentObject(radio)
+        }
         .alert("kv4p HT", isPresented: Binding(get: { radio.notice != nil },
                                                   set: { if !$0 { radio.notice = nil } })) {
                 Button("OK", role: .cancel) {}

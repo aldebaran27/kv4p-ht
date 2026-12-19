@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var radio: RadioController
     @Environment(\.dismiss) private var dismiss
+    @State private var choosingFirmware = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,17 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("Encryption") { EncryptionSettingsView() }
                 }
+                Section {
+                    Button("Update radio firmware…") { choosingFirmware = true }
+                        .disabled(!radio.isConnected || !radio.linkEncrypted)
+                } footer: {
+                    Text(radio.linkEncrypted
+                         ? "Choose a kv4p HT firmware .bin from Files. It's sent over the encrypted link and checked by the radio before it switches."
+                         : "Firmware can only be sent over an encrypted link. Pair this phone with the radio first (Encryption).")
+                }
+            }
+            .fileImporter(isPresented: $choosingFirmware, allowedContentTypes: [.data]) { result in
+                if case .success(let url) = result { radio.updateFirmware(from: url) }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

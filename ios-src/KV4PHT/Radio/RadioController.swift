@@ -206,6 +206,12 @@ final class RadioController: ObservableObject {
             pairingScreen = .offer(reason: "\(name) didn't accept this phone's key. It may have been paired with another phone since.")
         case .pairing(let event):
             handlePairing(event)
+        case .firmwareProgress(let percent):
+            firmwareScreen = .sending(percent)
+        case .firmwareUpdated:
+            firmwareScreen = .done
+        case .firmwareUpdateFailed(let problem):
+            firmwareScreen = .failed(Self.describe(problem))
         case .linkKeyStatus(let ok, let keySet, let requireBluetooth):
             if let name = radioName {
                 if !keySet { keys.removeLinkKey(for: name) }
@@ -311,6 +317,58 @@ final class RadioController: ObservableObject {
         case .timeout: return "Pairing took too long. Try again."
         case .busy: return "Another phone is pairing with this radio right now."
         case .storage: return "The radio couldn't save the key."
+        }
+    }
+
+    // MARK: Firmware update over the link
+
+    enum FirmwareScreen: Equatable {
+        case sending(Int)
+        case done
+        case failed(String)
+    }
+    @Published var firmwareScreen: FirmwareScreen?
+
+    /// Sends a firmware .bin chosen in Files to the radio.
+    func updateFirmware(from url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            notice = "Couldn't read that file."
+            return
+        }
+        let image = [UInt8](data)
+        guard FirmwareUpdate.looksLikeAppImage(image) else {
+            notice = "That file isn't a kv4p HT firmware image (an ESP32 app .bin)."
+            return
+        }
+        guard linkEncrypted else {
+            notice = "Firmware can only be sent over an encrypted link. Pair this phone with the radio first."
+            return
+        }
+        closeSettingsRequest += 1
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000) // let the Settings sheet close
+            self.firmwareScreen = .sending(0)
+            self.session.startFirmwareUpdate(image, now: self.now)
+        }
+    }
+
+    func cancelFirmwareUpdate() {
+        session.cancelFirmwareUpdate()
+        firmwareScreen = nil
+    }
+
+    private static func describe(_ problem: FirmwareUpdate.Problem) -> String {
+        switch problem {
+        case .unsupported: return "The radio's firmware doesn't support updates over Bluetooth. Update it by USB once."
+        case .notAuthorized: return "Firmware can only be sent over an encrypted link. Pair this phone with the radio first."
+        case .busy: return "The radio is transmitting or another phone is updating it. Try again in a moment."
+        case .tooLarge: return "This firmware is too big for the radio."
+        case .verifyFailed: return "The radio rejected the firmware image. Nothing was changed."
+        case .flashError: return "The radio couldn't write the firmware. Nothing was changed."
+        case .timeout: return "The radio stopped answering during the update. Nothing was changed; try again."
+        case .disconnected: return "The connection dropped during the update. Nothing was changed; reconnect and try again."
         }
     }
 

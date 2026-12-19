@@ -571,6 +571,83 @@ final class PairingTests: XCTestCase {
     }
 }
 
+final class FirmwareUpdateTests: XCTestCase {
+    func fakeImage(_ n: Int) -> [UInt8] {
+        var img = (0..<n).map { UInt8(truncatingIfNeeded: $0 * 7 + 3) }
+        img[0] = 0xE9
+        img.replaceSubrange(32..<36, with: [0x32, 0x54, 0xCD, 0xAB])
+        return img
+    }
+
+    func testFullUpdateAgainstSimulatedRadio() {
+        var sent: [[UInt8]] = []
+        var progress: [Int] = []
+        var finished = false
+        var failure: FirmwareUpdate.Problem?
+        let update = FirmwareUpdate(send: { sent.append($0) }, onProgress: { progress.append($0) },
+                                    onFinished: { finished = true }, onFailed: { failure = $0 })
+        let img = fakeImage(2500)
+        XCTAssertTrue(FirmwareUpdate.looksLikeAppImage(img))
+        update.start(img, now: 0)
+        XCTAssertEqual(sent.last, [0])
+        update.handleReply([0, 0, 0x00, 0x04, 0x00, 0x00, 0x1E, 0x00], now: 0.1) // chunk 1024, slot 0x1E0000
+        XCTAssertEqual(sent.last?.first, 1)
+        XCTAssertEqual(Array(sent.last![5...]), FirmwareUpdate.sha256(img))
+        update.handleReply([1, 0], now: 0.2)
+        var received: [UInt8] = []
+        while sent.last?.first == 2 {
+            let p = sent.last!
+            let off = Int(p[1]) | Int(p[2]) << 8 | Int(p[3]) << 16
+            XCTAssertEqual(off, received.count)
+            received += p[5...]
+            let n = UInt32(received.count)
+            update.handleReply([2, 0, UInt8(n & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n >> 16 & 0xFF), 0], now: 0.3)
+        }
+        XCTAssertEqual(received, img)
+        XCTAssertEqual(sent.last, [3])
+        update.handleReply([3, 0], now: 1)
+        XCTAssertTrue(finished)
+        XCTAssertNil(failure)
+        XCTAssertEqual(progress.last, 100)
+    }
+
+    func testTimeoutsAndRefusals() {
+        var failure: FirmwareUpdate.Problem?
+        var sent: [[UInt8]] = []
+        let update = FirmwareUpdate(send: { sent.append($0) }, onProgress: { _ in },
+                                    onFinished: {}, onFailed: { failure = $0 })
+        update.start(fakeImage(1000), now: 0)
+        update.tick(now: FirmwareUpdate.replyTimeout + 1) // old firmware ignores QUERY
+        XCTAssertEqual(failure, .unsupported)
+
+        update.start(fakeImage(1000), now: 10)
+        update.handleReply([0, 1], now: 10.1)
+        XCTAssertEqual(failure, .notAuthorized)
+
+        update.start(fakeImage(5000), now: 20)
+        update.handleReply([0, 0, 0x00, 0x04, 0xA0, 0x0F, 0, 0], now: 20.1) // slot 4000 bytes
+        XCTAssertEqual(failure, .tooLarge)
+
+        update.start(fakeImage(3000), now: 30)
+        update.handleReply([0, 0, 0xE8, 0x03, 0x00, 0x00, 0x1E, 0x00], now: 30.1)
+        update.handleReply([1, 0], now: 30.2)
+        let before = sent.count
+        update.tick(now: 36)
+        XCTAssertEqual(sent.count, before + 1, "resends the same chunk")
+        XCTAssertEqual(sent.last, sent[before - 1])
+        for t in 1...FirmwareUpdate.maxRetries { update.tick(now: 36 + Double(t) * 6) }
+        XCTAssertEqual(failure, .timeout)
+        XCTAssertEqual(sent.last, [4], "aborts on the radio")
+    }
+
+    func testSessionRequiresEncryptedLink() {
+        var events: [RadioSession.Event] = []
+        let session = RadioSession(send: { _ in }, onEvent: { events.append($0) })
+        session.startFirmwareUpdate(fakeImage(1000), now: 0)
+        XCTAssertEqual(events.last, .firmwareUpdateFailed(.notAuthorized))
+    }
+}
+
 func hex(_ key: SymmetricKey) -> String { key.withUnsafeBytes { hexBytes(Array($0)) } }
 func hex(_ b: [UInt8]) -> String { hexBytes(b) }
 func hexBytes(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }
