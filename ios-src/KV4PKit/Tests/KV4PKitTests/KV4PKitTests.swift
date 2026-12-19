@@ -77,7 +77,8 @@ final class ProtocolTests: XCTestCase {
 
     func testSMeter() {
         XCTAssertEqual(SMeter.value(rssi: 0), 0)
-        XCTAssertEqual(SMeter.value(rssi: 56), 9)   // -93.6 dBm
+        XCTAssertEqual(SMeter.value(rssi: 56), 8)   // -93.6 dBm
+        XCTAssertEqual(SMeter.value(rssi: 57), 9)   // -92.4 dBm
         XCTAssertEqual(SMeter.value(rssi: 255), 13)
     }
 }
