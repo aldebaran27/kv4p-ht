@@ -39,3 +39,5 @@ Debug APK: `android-src/KV4PHT/app/build/outputs/apk/debug/app-debug.apk`.
 - PCB files: `pcb/`
 - 3D-printed cases: `3d-print-case/`
 - Common problems: [FAQ.md](FAQ.md)
+- Optional AES-256 encryption of the phone-to-radio link, with Bluetooth pairing: [ENCRYPTION.md](ENCRYPTION.md)
+- Firmware updates over Bluetooth: [docs/ota-updates.md](docs/ota-updates.md)

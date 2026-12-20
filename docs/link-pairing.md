@@ -1,0 +1,67 @@
+# Bluetooth pairing for the encrypted link
+
+Pairing sets the radio's link key over Bluetooth, so a phone doesn't need USB
+(or another phone) to turn on link encryption. It works the same from the
+Android and iPhone apps. Implementations: firmware `linkPairing.h`, Android
+`crypto/LinkPairing.java` + `LinkSecurityController`, iOS `KV4PKit`
+(`LinkPairing`, `RadioSession`). `tools/crypto_vectors.py` is the shared
+reference; all three test suites assert its vectors.
+
+## Using it
+
+1. Turn the radio off and on (or, on boards with a button, hold the button for
+   5 seconds while no phone is connected; the LED flashes white).
+2. Within 2 minutes, tap **Pair** in the app.
+3. The radio's LED flashes four colours, then pauses, and repeats. The app
+   shows four colours. If they match, tap **They match** (on boards with a
+   button, press the radio's button first).
+4. The app saves the key and the link is encrypted from then on.
+
+A radio that requires encryption and doesn't know the phone offers pairing
+instead of refusing the connection. Pairing again replaces the key, so other
+phones need to pair again too. Once encrypted, either app can make the radio
+refuse unencrypted Bluetooth connections, or turn link encryption off.
+
+## Why it's safe
+
+| Threat | What stops it |
+| --- | --- |
+| Someone records the Bluetooth traffic | P-256 ECDH: the key never crosses the air. |
+| Someone far away pairs with your radio | Pairing only works inside the window, which needs someone at the radio (power cycle or a 5 s button hold with no phone connected). One pairing closes the window. |
+| A man in the middle during pairing | The four colours come from both public keys. The phone commits to its key before seeing the radio's, so an attacker can't search for keys that make both sides show the same colours (1 in 1296 chance per attempt, and a failed attempt is visible). |
+| A man in the middle pairs *the radio* with itself | On boards with a button, the radio only saves a key after a physical press, so a person approved it on the radio too. On boards without one, the window is the protection: if the colours don't match, power-cycle and pair again somewhere private. |
+
+## Protocol
+
+All frames are kv4p vendor frames. `COMMAND_HOST_PAIR` (0x13, phone to radio)
+and `COMMAND_PAIR` (0x13, radio to phone) are accepted in plaintext even when
+the radio requires encryption; they do nothing outside the pairing window.
+
+```
+phone -> COMMIT  [1, commit(32)]        commit = SHA-256("kv4p pair commit v1" || phonePub)
+radio -> KEY     [1, status, radioPub(65)]
+phone -> REVEAL  [2, phonePub(65)]      radio checks the commitment
+radio -> SHOWING [2, status, needsButton]   LED now shows the colours
+phone -> CONFIRM [3, mac(16)]           after the user says the colours match
+radio -> RESULT  [3, status]            OK = key saved; BUTTON_REQUIRED = press, then confirm again
+phone -> CANCEL  [4]
+```
+
+Public keys are uncompressed P-256 points (`04 || X || Y`). Status codes: 0 OK,
+1 window closed, 2 busy (another phone is pairing), 3 bad request, 4 rejected,
+5 button required, 6 storage error, 7 timeout (90 s per step).
+
+```
+shared  = ECDH(P-256) x-coordinate (32 bytes)
+keys    = HKDF-SHA256(ikm=shared, salt=phonePub||radioPub, info="kv4p pair v1", L=96)
+          -> linkKey(32) | sasKey(32) | confirmKey(32)
+colours = HMAC-SHA256(sasKey, "kv4p pair sas v1")[0:2], big-endian, mod 1296,
+          as 4 base-6 digits, most significant first:
+          0 red, 1 green, 2 blue, 3 yellow, 4 purple, 5 white
+confirm = HMAC-SHA256(confirmKey, "kv4p pair host confirm v1")[0:16]
+```
+
+After RESULT OK the phone runs the normal link handshake (`COMMAND_HOST_LINK_HELLO`)
+with `linkKey`. The radio keeps its "require encryption on Bluetooth" setting
+across a re-pair. A phone that gets no KEY reply within 5 seconds treats the
+radio's firmware as too old to pair.
