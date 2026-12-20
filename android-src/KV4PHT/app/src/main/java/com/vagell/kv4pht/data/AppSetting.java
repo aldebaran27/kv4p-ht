@@ -42,6 +42,8 @@ public class AppSetting {
     public static final String SETTING_APRS_HISTORY_WINDOW = "aprsHistoryWindow";
     public static final String SETTING_APRS_DESTINATION_FILTER = "aprsDestinationFilter";
     public static final String SETTING_APRS_RETRY_MESSAGES = "aprsRetryMessages";
+    public static final String SETTING_LINK_ENCRYPTION = "linkEncryption";
+    public static final String SETTING_LINK_REQUIRE_BLUETOOTH = "linkRequireBluetooth";
     public static final String SETTING_CALLSIGN = "callsign";
     public static final String SETTING_STICKY_PTT = "stickyPTT";
     public static final String SETTING_DIGIPEAT_PACKETS = "digipeatPackets";

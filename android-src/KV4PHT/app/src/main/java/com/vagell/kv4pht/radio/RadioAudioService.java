@@ -71,6 +71,7 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 import com.vagell.kv4pht.BuildConfig;
 import com.vagell.kv4pht.R;
+import com.vagell.kv4pht.crypto.SecretStore;
 import io.github.dkaukov.aprs.AprsController;
 import io.github.dkaukov.aprs.BeaconData;
 import io.github.dkaukov.aprs.AprsEvent;
@@ -84,6 +85,7 @@ import com.vagell.kv4pht.data.ChannelMemory;
 import com.vagell.kv4pht.data.AprsFeedRepository;
 import com.vagell.kv4pht.data.AprsFeedRow;
 import com.vagell.kv4pht.data.AppDatabase;
+import com.vagell.kv4pht.data.AppSetting;
 import com.vagell.kv4pht.data.PhysicalButtonSetting;
 import com.vagell.kv4pht.data.RoomAprsRepository;
 import com.vagell.kv4pht.firmware.FirmwareUtils;
@@ -233,6 +235,11 @@ public class RadioAudioService extends Service {
     @Getter
     private final RadioModuleController radioModule = new RadioModuleController();
     private final KissParser esp32DataStreamParser = new KissParser(this::handleParsedCommand, this::handleEsp32Ax25Packet);
+
+    // === Encryption ===
+    private SecretStore secretStore;
+    private LinkSecurityController linkSecurity;
+    private boolean lastHelloEncrypted = false;
     private int usbConnectAttemptSeq = 0;
     private int activeUsbConnectAttemptId = 0;
 
@@ -352,6 +359,14 @@ public class RadioAudioService extends Service {
         default void unknownLocation() {}
         default void forcedPttStart() {}
         default void forcedPttEnd() {}
+        /** A radio needs pairing before this phone can use it; ask the user. */
+        default void linkPairingOffered(String reason) {}
+        default void linkPairingStarted() {}
+        /** Show these colours (0..5, see LinkPairing.COLOUR_ARGB) for the user to compare. */
+        default void linkPairingColours(int[] colours, boolean needsButton, boolean buttonReminder) {}
+        default void linkPairingFinished(boolean paired, String message) {}
+        default void firmwareOtaProgress(int percent) {}
+        default void firmwareOtaFinished(boolean ok, String message) {}
         default void beaconNowRequested() {}
         default void setRadioType(RadioModuleType ratioType) {}
         default void showNotification(String notificationChannelId, int notificationTypeId, String title, String message, String tapIntentName) {}
@@ -422,6 +437,225 @@ public class RadioAudioService extends Service {
         aprsIgateEnabled = enabled;
         executeAprs(() -> aprsController.setIgateEnabled(enabled));
         updateAprsIsConnection();
+    }
+
+    private synchronized SecretStore secretStore() {
+        if (secretStore == null) {
+            secretStore = new SecretStore(this);
+        }
+        return secretStore;
+    }
+
+    private FirmwareOtaController firmwareOta;
+
+    private synchronized FirmwareOtaController firmwareOta() {
+        if (firmwareOta == null) {
+            firmwareOta = new FirmwareOtaController(new FirmwareOtaController.Host() {
+                @Override public Protocol.Sender sender() { return hostToEsp32; }
+                @Override public void postDelayed(Runnable task, long delayMs) { handler.postDelayed(task, delayMs); }
+                @Override public void cancel(Runnable task) { handler.removeCallbacks(task); }
+                @Override public void onProgress(int percent) { callbacks.firmwareOtaProgress(percent); }
+                @Override public void onFinished() {
+                    callbacks.firmwareOtaFinished(true, getString(R.string.firmware_ota_done));
+                }
+                @Override public void onFailed(FirmwareOtaController.Problem problem) {
+                    callbacks.firmwareOtaFinished(false, getString(firmwareOtaMessage(problem)));
+                }
+            });
+        }
+        return firmwareOta;
+    }
+
+    private static int firmwareOtaMessage(FirmwareOtaController.Problem problem) {
+        switch (problem) {
+            case UNSUPPORTED: return R.string.firmware_ota_unsupported;
+            case NOT_AUTHORIZED: return R.string.firmware_ota_not_authorized;
+            case BUSY: return R.string.firmware_ota_busy;
+            case TOO_LARGE: return R.string.firmware_ota_too_large;
+            case FLASH_ERROR: return R.string.firmware_ota_flash_error;
+            case TIMEOUT: return R.string.firmware_ota_timeout;
+            case DISCONNECTED: return R.string.firmware_ota_disconnected;
+            case VERIFY_FAILED:
+            default: return R.string.firmware_ota_verify_failed;
+        }
+    }
+
+    /** Sends the firmware bundled with this app to the connected radio over the link. */
+    public void startFirmwareUpdateOverLink() {
+        handler.post(() -> {
+            if (!isLinkEncrypted()) {
+                callbacks.firmwareOtaFinished(false, getString(R.string.firmware_ota_not_authorized));
+                return;
+            }
+            byte[] image;
+            try {
+                image = com.vagell.kv4pht.firmware.FirmwareUtils.bundledAppImage(getApplicationContext());
+            } catch (RuntimeException e) {
+                callbacks.firmwareOtaFinished(false, getString(R.string.firmware_ota_verify_failed));
+                return;
+            }
+            firmwareOta().start(image);
+        });
+    }
+
+    public void cancelFirmwareUpdate() {
+        handler.post(() -> {
+            if (firmwareOta != null) firmwareOta.abort();
+        });
+    }
+
+    public boolean isFirmwareUpdating() {
+        FirmwareOtaController c = firmwareOta;
+        return c != null && c.isActive();
+    }
+
+    private synchronized LinkSecurityController linkSecurity() {
+        if (linkSecurity == null) {
+            linkSecurity = new LinkSecurityController(secretStore(), linkSecurityHost);
+        }
+        return linkSecurity;
+    }
+
+    /** Applies the "Encrypt radio link" settings. */
+    public void setLinkEncryption(boolean enabled, boolean requireBluetooth) {
+        handler.post(() -> linkSecurity().setSettings(enabled, requireBluetooth));
+    }
+
+    /** Whether traffic with the connected radio is currently encrypted. */
+    public boolean isLinkEncrypted() {
+        LinkSecurityController controller = linkSecurity;
+        return controller != null && controller.isEncrypted();
+    }
+
+    private final LinkSecurityController.Host linkSecurityHost = new LinkSecurityController.Host() {
+        @Override
+        public Protocol.Sender sender() {
+            return hostToEsp32;
+        }
+
+        @Override
+        public KissParser parser() {
+            return esp32DataStreamParser;
+        }
+
+        @Override
+        public boolean isUsbLink() {
+            RadioTransport transport = activeTransport.get();
+            return transport != null && transport.getLinkType() == RadioLinkType.USB;
+        }
+
+        @Override
+        public void proceedWithHello(int handshakeId, Protocol.Hello hello) {
+            RadioAudioService.this.proceedWithHello(handshakeId, hello);
+        }
+
+        @Override
+        public void failLink(LinkSecurityController.Problem problem) {
+            RadioTransport transport = activeTransport.get();
+            if (transport != null && transport.getLinkType() == RadioLinkType.BLE) {
+                // Do not keep auto-reconnecting to a radio we cannot talk to.
+                suppressedBleAddresses.add(transport.getDeviceId());
+                suppressedBleLastSeen.put(transport.getDeviceId(), android.os.SystemClock.elapsedRealtime());
+            }
+            failConnection(getString(linkProblemMessage(problem)));
+        }
+
+        @Override
+        public void warnLink(LinkSecurityController.Problem problem) {
+            callbacks.chatError(getString(linkProblemMessage(problem)));
+        }
+
+        @Override
+        public void postDelayed(Runnable task, long delayMs) {
+            handler.postDelayed(task, delayMs);
+        }
+
+        @Override
+        public void cancel(Runnable task) {
+            handler.removeCallbacks(task);
+        }
+
+        @Override
+        public void onLinkStateChanged() {
+            scheduleConnectionStatePublish();
+        }
+        @Override
+        public void onPairing(LinkSecurityController.PairingUpdate update) {
+            switch (update.kind) {
+                case OFFER:
+                    callbacks.linkPairingOffered(getString(linkProblemMessage(update.problem)));
+                    break;
+                case STARTED:
+                    callbacks.linkPairingStarted();
+                    break;
+                case SHOW_COLOURS:
+                    callbacks.linkPairingColours(update.colours, update.needsButton, false);
+                    break;
+                case NEEDS_BUTTON:
+                    callbacks.linkPairingColours(update.colours, true, true);
+                    break;
+                case PAIRED:
+                    callbacks.linkPairingFinished(true, getString(R.string.link_pairing_done));
+                    break;
+                case FAILED:
+                default:
+                    callbacks.linkPairingFinished(false, getString(linkProblemMessage(update.problem)));
+                    break;
+            }
+        }
+        @Override
+        public void linkEncryptionEnabledByPairing() {
+            AppDatabase db = AppDatabase.getInstance(getApplicationContext());
+            new Thread(() -> db.saveAppSetting(AppSetting.SETTING_LINK_ENCRYPTION, "true"),
+                "save-link-setting").start();
+        }
+    };
+
+    /** Shows the pairing instructions; the user starts pairing from there. */
+    public void offerLinkPairing() {
+        handler.post(() -> callbacks.linkPairingOffered(getString(R.string.link_pairing_intro)));
+    }
+
+    /** Starts Bluetooth pairing with the connected radio (it must be in its pairing window). */
+    public void startLinkPairing() {
+        handler.post(() -> linkSecurity().startPairing());
+    }
+
+    /** The user confirmed the radio's LED shows the same colours. */
+    public void confirmLinkPairing() {
+        handler.post(() -> linkSecurity().confirmPairing());
+    }
+
+    /** The user said the colours differ, or closed the pairing dialog. */
+    public void cancelLinkPairing() {
+        handler.post(() -> linkSecurity().cancelPairing());
+    }
+
+    /** The user declined to pair a radio that needs it: disconnect, as without pairing. */
+    public void declineLinkPairing() {
+        handler.post(() -> linkSecurity().declinePairing());
+    }
+
+    private static int linkProblemMessage(LinkSecurityController.Problem problem) {
+        switch (problem) {
+            case ENCRYPTION_REQUIRED:
+                return R.string.link_encryption_required;
+            case KEY_MISMATCH:
+                return R.string.link_key_mismatch;
+            case PAIR_WINDOW_CLOSED:
+                return R.string.link_pairing_window_closed;
+            case PAIR_UNSUPPORTED:
+                return R.string.link_pairing_unsupported;
+            case PAIR_FAILED:
+                return R.string.link_pairing_failed;
+            case PAIR_TIMEOUT:
+                return R.string.link_pairing_timeout;
+            case PAIR_BUSY:
+                return R.string.link_pairing_busy;
+            case KEY_SETUP_FAILED:
+            default:
+                return R.string.link_key_setup_failed;
+        }
     }
 
     public synchronized void setAprsRetryMessagesEnabled(boolean enabled) {
@@ -1976,6 +2210,12 @@ public class RadioAudioService extends Service {
     }
 
     private void closePortAndReset() {
+        if (linkSecurity != null) {
+            linkSecurity.reset();
+            if (firmwareOta != null) {
+                firmwareOta.onDisconnected();
+            }
+        }
         waitingForHello = false;
         cancelHelloTimeout();
         abandonAudioFocus();
@@ -2696,6 +2936,16 @@ public class RadioAudioService extends Service {
         }
 
         handleHello(helloPayload);
+        if (linkSecurity().onHello(handshakeId, helloPayload, lastHelloEncrypted)) {
+            Log.i(TAG, handshakeLog(handshakeId, "HELLO version OK; securing the link first"));
+            return;
+        }
+        proceedWithHello(handshakeId, helloPayload);
+    }
+
+    // The rest of connection setup after HELLO, once the link is secured (or needs no securing).
+    private void proceedWithHello(int handshakeId, Protocol.Hello helloPayload) {
+        Protocol.FirmwareVersion version = helloPayload.getVersion();
         if (Protocol.RadioStatus.RADIO_STATUS_NOT_FOUND.equals(version.getRadioModuleStatus())) {
             Log.w(TAG, handshakeLog(handshakeId, "radio module not found"));
             setMode(RadioMode.BAD_FIRMWARE);
@@ -2713,6 +2963,7 @@ public class RadioAudioService extends Service {
         setScanning(false);
         radioConnected();
         updateNvsStatus(version);
+        linkSecurity().onConnected();
     }
 
     private String handshakeLog(int handshakeId, String message) {
@@ -3170,7 +3421,24 @@ public class RadioAudioService extends Service {
                 break;
 
             case COMMAND_HELLO:
+                lastHelloEncrypted = esp32DataStreamParser.isLastFrameEncrypted();
                 handleHelloReceived(Protocol.Hello.from(param, offset, len));
+                break;
+
+            case COMMAND_LINK_HELLO:
+                linkSecurity().onLinkHelloReply(param, offset, len);
+                break;
+
+            case COMMAND_LINK_KEY_STATUS:
+                linkSecurity().onLinkKeyStatus(param, offset, len);
+                break;
+
+            case COMMAND_PAIR:
+                linkSecurity().onPairReply(param, offset, len);
+                break;
+
+            case COMMAND_OTA:
+                firmwareOta().onReply(param, offset, len);
                 break;
 
             case COMMAND_RX_AUDIO:

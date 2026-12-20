@@ -110,6 +110,7 @@ public class SettingsActivity extends AppCompatActivity {
         public void onServiceConnected(ComponentName name, IBinder service) {
             radioAudioService = ((RadioAudioService.RadioBinder) service).getService();
             radioAudioServiceBound = true;
+            updateEncryptionStatus();
             Log.d(TAG, "RadioAudioService bound for live updates");
         }
 
@@ -359,6 +360,9 @@ public class SettingsActivity extends AppCompatActivity {
                 String mhz = getString(R.string.mhz);
                 setTextIfPresent(settings, AppSetting.SETTING_CALLSIGN, R.id.callsignTextInputEditText);
                 setSwitchIfPresent(settings, AppSetting.SETTING_STICKY_PTT, R.id.stickyPTTSwitch);
+                setSwitchIfPresent(settings, AppSetting.SETTING_LINK_ENCRYPTION, R.id.linkEncryptionSwitch);
+                setSwitchIfPresent(settings, AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, R.id.linkRequireBluetoothSwitch);
+                updateEncryptionStatus();
                 setPhysicalButtonAction(R.id.physicalButton1Action,
                     settings.get(PhysicalButtonSetting.BUTTON_1));
                 setPhysicalButtonAction(R.id.physicalButton2Action,
@@ -550,6 +554,80 @@ public class SettingsActivity extends AppCompatActivity {
         attachSwitch(R.id.digipeatPacketsSwitch, this::setDigipeatPackets);
         attachSwitch(R.id.aprsIgateSwitch, this::setAprsIgate);
         attachSwitch(R.id.aprsIsDisplaySwitch, this::setAprsIsDisplay);
+        attachSwitch(R.id.linkEncryptionSwitch, enabled -> applyLinkEncryption());
+        View pairButton = findViewById(R.id.linkPairButton);
+        if (pairButton != null) {
+            pairButton.setOnClickListener(v -> {
+                if (radioAudioService != null) {
+                    radioAudioService.offerLinkPairing();
+                    finish(); // the pairing dialogs show on the main screen
+                }
+            });
+        }
+        View otaButton = findViewById(R.id.firmwareOtaButton);
+        if (otaButton != null) {
+            otaButton.setOnClickListener(v -> new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.firmware_ota_title)
+                .setMessage(R.string.firmware_ota_confirm)
+                .setPositiveButton(R.string.firmware_ota_start, (d, w) -> {
+                    if (radioAudioService != null) {
+                        radioAudioService.startFirmwareUpdateOverLink();
+                        finish(); // progress shows on the main screen
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show());
+        }
+        attachSwitch(R.id.linkRequireBluetoothSwitch, enabled -> applyLinkEncryption());
+    }
+
+    // === Encryption ===
+
+    private boolean isChecked(int switchId) {
+        return this.<Switch>findViewById(switchId).isChecked();
+    }
+
+    private void applyLinkEncryption() {
+        boolean enabled = isChecked(R.id.linkEncryptionSwitch);
+        boolean requireBluetooth = isChecked(R.id.linkRequireBluetoothSwitch);
+        saveAppSettingAsync(AppSetting.SETTING_LINK_ENCRYPTION, Boolean.toString(enabled));
+        saveAppSettingAsync(AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, Boolean.toString(requireBluetooth));
+        if (radioAudioService != null) {
+            radioAudioService.setLinkEncryption(enabled, requireBluetooth);
+        }
+        // The radio answers asynchronously; refresh once it has had time to.
+        findViewById(R.id.linkEncryptionStatusText).postDelayed(this::updateEncryptionStatus, 1500);
+        updateEncryptionStatus();
+    }
+
+    private void updateEncryptionStatus() {
+        TextView linkStatus = findViewById(R.id.linkEncryptionStatusText);
+        if (linkStatus == null) {
+            return;
+        }
+        boolean linkEnabled = isChecked(R.id.linkEncryptionSwitch);
+        this.<Switch>findViewById(R.id.linkRequireBluetoothSwitch).setEnabled(linkEnabled);
+        View pairButton = findViewById(R.id.linkPairButton);
+        if (pairButton != null) {
+            // Pairing sets (or replaces) the key over Bluetooth; it needs a connected radio.
+            pairButton.setVisibility(radioAudioService != null && radioAudioService.isRadioConnected()
+                ? View.VISIBLE : View.GONE);
+        }
+        View otaButton = findViewById(R.id.firmwareOtaButton);
+        if (otaButton != null) {
+            // Updates need the encrypted link (a paired phone).
+            otaButton.setVisibility(radioAudioService != null && radioAudioService.isRadioConnected()
+                && radioAudioService.isLinkEncrypted() ? View.VISIBLE : View.GONE);
+        }
+        if (radioAudioService != null && radioAudioService.isLinkEncrypted()) {
+            linkStatus.setText(R.string.link_encryption_on);
+            linkStatus.setVisibility(View.VISIBLE);
+        } else if (linkEnabled) {
+            linkStatus.setText(R.string.link_encryption_needs_usb);
+            linkStatus.setVisibility(View.VISIBLE);
+        } else {
+            linkStatus.setVisibility(View.GONE);
+        }
     }
 
     private void saveAppSettingAsync(String key, String value) {

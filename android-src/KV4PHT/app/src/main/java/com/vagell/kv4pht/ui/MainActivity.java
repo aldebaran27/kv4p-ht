@@ -149,6 +149,30 @@ public class MainActivity extends AppCompatActivity {
 
     // The main service that handles USB with the ESP32, incoming and outgoing audio, data, etc.
     private RadioAudioService radioAudioService = null;
+    private final LinkPairingDialogs linkPairingDialogs = new LinkPairingDialogs(this, () -> radioAudioService);
+    private androidx.appcompat.app.AlertDialog firmwareOtaDialog;
+    private android.widget.ProgressBar firmwareOtaBar;
+
+    private void showFirmwareOtaProgress(int percent) {
+        if (firmwareOtaDialog == null) {
+            firmwareOtaBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            firmwareOtaBar.setMax(100);
+            int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+            firmwareOtaBar.setPadding(pad, pad / 2, pad, 0);
+            firmwareOtaDialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.firmware_ota_title)
+                .setMessage(getString(R.string.firmware_ota_sending, 0))
+                .setView(firmwareOtaBar)
+                .setCancelable(false)
+                .setNegativeButton(android.R.string.cancel, (d, w) -> {
+                    firmwareOtaDialog = null;
+                    if (radioAudioService != null) radioAudioService.cancelFirmwareUpdate();
+                })
+                .show();
+        }
+        firmwareOtaBar.setProgress(percent);
+        firmwareOtaDialog.setMessage(getString(R.string.firmware_ota_sending, percent));
+    }
     private boolean aprsMessagesObserved;
     private boolean aprsAutoFollow = true;
     private boolean aprsUserScrolling;
@@ -539,6 +563,46 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
+                public void linkPairingOffered(String reason) {
+                    runOnUiThread(() -> linkPairingDialogs.offer(reason));
+                }
+
+                @Override
+                public void linkPairingStarted() {
+                    runOnUiThread(linkPairingDialogs::started);
+                }
+
+                @Override
+                public void linkPairingColours(int[] colours, boolean needsButton, boolean buttonReminder) {
+                    runOnUiThread(() -> linkPairingDialogs.colours(colours, needsButton, buttonReminder));
+                }
+
+                @Override
+                public void linkPairingFinished(boolean paired, String message) {
+                    runOnUiThread(() -> linkPairingDialogs.finished(paired, message));
+                }
+
+                @Override
+                public void firmwareOtaProgress(int percent) {
+                    runOnUiThread(() -> showFirmwareOtaProgress(percent));
+                }
+
+                @Override
+                public void firmwareOtaFinished(boolean ok, String message) {
+                    runOnUiThread(() -> {
+                        if (firmwareOtaDialog != null) {
+                            firmwareOtaDialog.dismiss();
+                            firmwareOtaDialog = null;
+                        }
+                        new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                            .setTitle(R.string.firmware_ota_title)
+                            .setMessage(message)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+                    });
+                }
+
+                @Override
                 public void beaconNowRequested() {
                     runOnUiThread(() -> singleBeaconButtonClicked(null));
                 }
@@ -924,6 +988,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         service.setAprsRetryMessagesEnabled(retryMessages);
+        service.setLinkEncryption(
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_ENCRYPTION, "false")),
+            Boolean.parseBoolean(settings.getOrDefault(AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, "false")));
         applyAprsPositionAccuracy(service, settings.get(AppSetting.SETTING_APRS_POSITION_ACCURACY));
         String vhfBeaconFrequency = settings.get(AppSetting.SETTING_APRS_VHF_BEACON_FREQUENCY);
         if (vhfBeaconFrequency == null) {

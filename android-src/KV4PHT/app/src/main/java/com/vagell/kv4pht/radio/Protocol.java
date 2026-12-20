@@ -1,5 +1,7 @@
 package com.vagell.kv4pht.radio;
 
+import com.vagell.kv4pht.crypto.LinkCipher;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +34,10 @@ public final class Protocol {
     static final int HELLO_MAX_NAME_LEN = 24;
     static final int FEATURE_HAS_NVS_STATUS = 1 << 5;
     static final int FEATURE_NVS_MISSING = 1 << 6;
+    static final int FEATURE_HAS_LINK_CRYPTO = 1 << 4;
+    static final int FEATURE_LINK_KEY_SET = 1 << 7;
+    /** DeviceState.lastError in a redacted HELLO from a radio that requires an encrypted link. */
+    static final int DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED = 3;
 
     // KV4P KISS transport. Standard KISS DATA frames carry AX.25 packets.
     // kv4p-specific commands are carried in KISS SETHARDWARE vendor frames:
@@ -48,7 +54,9 @@ public final class Protocol {
     static final byte[] KV4P_VENDOR_PREFIX = new byte[]{'K', 'V', '4', 'P'};
     static final int KV4P_VENDOR_HEADER_LEN = KV4P_VENDOR_PREFIX.length + 2; // "KV4P" + version + kv4pCommand
     static final int KISS_MAX_FRAME_SIZE = PROTO_MTU + 1 + KV4P_VENDOR_HEADER_LEN;
-    static final int KISS_MAX_ENCODED_FRAME_SIZE = 3 + (2 * (PROTO_MTU + KV4P_VENDOR_HEADER_LEN));
+    // An encrypted frame wraps a whole inner frame in a vendor frame plus seq and tag.
+    static final int KISS_MAX_WIRE_FRAME_SIZE = KISS_MAX_FRAME_SIZE + 1 + KV4P_VENDOR_HEADER_LEN + LinkCipher.OVERHEAD;
+    static final int KISS_MAX_ENCODED_FRAME_SIZE = 3 + (2 * (KISS_MAX_WIRE_FRAME_SIZE - 1));
 
     public static final byte DRA818_25K = 0x01;
     public static final byte DRA818_12K5 = 0x00;
@@ -67,7 +75,12 @@ public final class Protocol {
         COMMAND_HOST_TX_AUDIO(0x0C), // [COMMAND_HOST_TX_AUDIO(byte[])]
         COMMAND_HOST_DESIRED_STATE(0x0D),
         COMMAND_HOST_TX_DIGITAL(0x0E),
-        COMMAND_HOST_TX_AX25(0x0F); // [float freqTx, uint8 bw, uint8 ctcssTx, AX.25 bytes]
+        COMMAND_HOST_TX_AX25(0x0F), // [float freqTx, uint8 bw, uint8 ctcssTx, AX.25 bytes]
+        COMMAND_HOST_LINK_HELLO(0x10), // [hostNonce[16]]
+        COMMAND_HOST_ENCRYPTED(0x11),  // [seq u64, AES-256-GCM(inner frame), tag[16]]
+        COMMAND_HOST_SET_LINK_KEY(0x12), // [op, flags, key[32]?]
+        COMMAND_HOST_PAIR(0x13), // [op, ...] Bluetooth pairing (see crypto/LinkPairing.java)
+        COMMAND_HOST_OTA(0x14); // [op, ...] firmware update (see FirmwareOtaController)
         private final int value;
         SndCommand(int value) {
             this.value = value;
@@ -86,7 +99,12 @@ public final class Protocol {
         COMMAND_RX_AUDIO(0x0C),         // [COMMAND_RX_AUDIO(int8_t[])]
         COMMAND_WINDOW_UPDATE(0x09),    // [COMMAND_WINDOW_UPDATE()]
         COMMAND_DEVICE_STATE(0x0B),
-        COMMAND_RX_DIGITAL(0x0E);
+        COMMAND_RX_DIGITAL(0x0E),
+        COMMAND_LINK_HELLO(0x10),       // [status, deviceNonce[16], confirm[16]]
+        COMMAND_ENCRYPTED(0x11),        // unwrapped by KissParser, never delivered
+        COMMAND_LINK_KEY_STATUS(0x12),  // [status, keySet, flags]
+        COMMAND_PAIR(0x13),             // [op, status, ...] Bluetooth pairing replies
+        COMMAND_OTA(0x14);              // [op, status, ...] firmware update replies
         private static final RcvCommand[] VALUES = values();
         private final int value;
         RcvCommand(int value) {
@@ -292,6 +310,8 @@ public final class Protocol {
         private final boolean hasFreeDv2400b;
         private final boolean hasNvsStatus;
         private final boolean nvsMissing;
+        private final boolean hasLinkCrypto;
+        private final boolean linkKeySet;
         public static Optional<FirmwareVersion> from(final ByteBuffer buffer, int offset, Integer len) {
             return Optional.ofNullable(buffer)
                 .filter(b -> len != null && len == BYTE_LEN && offset >= 0 && b.limit() >= offset + len)
@@ -310,6 +330,8 @@ public final class Protocol {
                         .hasFreeDv2400b((features & 0x08) != 0)
                         .hasNvsStatus((features & FEATURE_HAS_NVS_STATUS) != 0)
                         .nvsMissing((features & FEATURE_NVS_MISSING) != 0)
+                        .hasLinkCrypto((features & FEATURE_HAS_LINK_CRYPTO) != 0)
+                        .linkKeySet((features & FEATURE_LINK_KEY_SET) != 0)
                         .build();
                 });
         }
@@ -374,6 +396,9 @@ public final class Protocol {
         private final Condition canSendCondition = lock.newCondition();
         private byte[] pendingDesiredStateFrame;
         private final byte[] kissEncodeBuffer = new byte[KISS_MAX_ENCODED_FRAME_SIZE];
+        // Unescaped inner frame (KISS command byte + payload), encrypted when a link cipher is set.
+        private final byte[] innerBuffer = new byte[KISS_MAX_FRAME_SIZE];
+        private LinkCipher linkCipher;
         private final ByteBuffer desiredStateBuffer =
             ByteBuffer.allocate(HostDesiredState.BYTE_LEN).order(ByteOrder.LITTLE_ENDIAN);
 
@@ -442,6 +467,51 @@ public final class Protocol {
             sendKv4pVendorFrame(SndCommand.COMMAND_HOST_TX_AX25, payload, payload.length);
         }
 
+        /**
+         * Encrypts every frame sent from now on, or stops encrypting when null.
+         * Frames already encoded keep their form.
+         */
+        public synchronized void setLinkCipher(LinkCipher cipher) {
+            linkCipher = cipher;
+        }
+
+        public synchronized boolean isLinkEncrypted() {
+            return linkCipher != null;
+        }
+
+        /** Starts a link-encryption handshake. Call with no link cipher set. */
+        public void sendLinkHello(byte[] hostNonce) {
+            sendKv4pVendorFrame(SndCommand.COMMAND_HOST_LINK_HELLO, hostNonce, hostNonce.length);
+        }
+
+        /** Sends one firmware-update message; waits briefly for flow-control credit. */
+        public void sendOta(byte[] payload) {
+            byte[] frame;
+            synchronized (this) {
+                int frameSize = encodeKv4pVendorFrame(SndCommand.COMMAND_HOST_OTA.getValue(), payload, payload.length);
+                frame = Arrays.copyOf(kissEncodeBuffer, frameSize);
+            }
+            writeEncodedFrame(frame, FLOW_CONTROL_WAIT_MS);
+        }
+
+        /** Sends one Bluetooth pairing message (see crypto/LinkPairing.java). */
+        public void sendPair(byte[] payload) {
+            sendKv4pVendorFrame(SndCommand.COMMAND_HOST_PAIR, payload, payload.length);
+        }
+
+        /** Sets, updates or clears the radio's link key (see LinkCrypto.KEY_OP_*). */
+        public void sendSetLinkKey(int op, int flags, byte[] key) {
+            int keyLen = key != null ? key.length : 0;
+            byte[] payload = new byte[2 + keyLen];
+            payload[0] = (byte) op;
+            payload[1] = (byte) flags;
+            if (keyLen > 0) {
+                System.arraycopy(key, 0, payload, 2, keyLen);
+            }
+            sendKv4pVendorFrame(SndCommand.COMMAND_HOST_SET_LINK_KEY, payload, payload.length);
+            Arrays.fill(payload, (byte) 0);
+        }
+
         /** Sets KISS TXDELAY in standard 10 ms units. */
         public void setKissTxDelay(int value) {
             if (value < 0 || value > 0xFF) {
@@ -452,27 +522,52 @@ public final class Protocol {
 
         private int encodeKissFrame(int kissCommand, byte[] payload, int len) {
             int payloadLen = boundedPayloadLen(payload, len);
-            int pos = beginKissFrame(kissCommand);
-            for (int i = 0; i < payloadLen; i++) {
-                pos = putEscaped(pos, payload[i] & 0xFF);
+            innerBuffer[0] = (byte) kissCommand;
+            if (payloadLen > 0) {
+                System.arraycopy(payload, 0, innerBuffer, 1, payloadLen);
             }
-            return endKissFrame(pos);
+            return encodeInnerFrame(1 + payloadLen);
         }
 
         private int encodeKv4pVendorFrame(int kv4pCommand, byte[] payload, int len) {
             int payloadLen = boundedPayloadLen(payload, len);
-            int pos = beginKv4pVendorFrame(kv4pCommand);
-            for (int i = 0; i < payloadLen; i++) {
-                pos = putEscaped(pos, payload[i] & 0xFF);
+            int pos = beginInnerVendorFrame(kv4pCommand);
+            if (payloadLen > 0) {
+                System.arraycopy(payload, 0, innerBuffer, pos, payloadLen);
             }
-            return endKissFrame(pos);
+            return encodeInnerFrame(pos + payloadLen);
         }
 
         private int encodeKv4pVendorFrame(int kv4pCommand, ByteBuffer payload, int offset, int len) {
             int payloadLen = boundedPayloadLen(payload, offset, len);
-            int pos = beginKv4pVendorFrame(kv4pCommand);
+            int pos = beginInnerVendorFrame(kv4pCommand);
             for (int i = 0; i < payloadLen; i++) {
-                pos = putEscaped(pos, payload.get(offset + i) & 0xFF);
+                innerBuffer[pos + i] = payload.get(offset + i);
+            }
+            return encodeInnerFrame(pos + payloadLen);
+        }
+
+        private int beginInnerVendorFrame(int kv4pCommand) {
+            innerBuffer[0] = (byte) KISS_CMD_SETHARDWARE;
+            System.arraycopy(KV4P_VENDOR_PREFIX, 0, innerBuffer, 1, KV4P_VENDOR_PREFIX.length);
+            innerBuffer[5] = (byte) KV4P_PROTOCOL_VERSION;
+            innerBuffer[6] = (byte) kv4pCommand;
+            return 1 + KV4P_VENDOR_HEADER_LEN;
+        }
+
+        // KISS-encodes innerBuffer, or encrypts it into a COMMAND_HOST_ENCRYPTED frame.
+        private int encodeInnerFrame(int innerLen) {
+            if (linkCipher == null) {
+                int pos = beginKissFrame(innerBuffer[0] & 0xFF);
+                for (int i = 1; i < innerLen; i++) {
+                    pos = putEscaped(pos, innerBuffer[i] & 0xFF);
+                }
+                return endKissFrame(pos);
+            }
+            byte[] sealed = linkCipher.seal(innerBuffer, 0, innerLen);
+            int pos = beginKv4pVendorFrame(SndCommand.COMMAND_HOST_ENCRYPTED.getValue());
+            for (byte b : sealed) {
+                pos = putEscaped(pos, b & 0xFF);
             }
             return endKissFrame(pos);
         }
@@ -631,7 +726,10 @@ public final class Protocol {
 
     public static class KissParser {
 
-        private final ByteBuffer frameBuffer = ByteBuffer.allocate(KISS_MAX_FRAME_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        private final ByteBuffer frameBuffer = ByteBuffer.allocate(KISS_MAX_WIRE_FRAME_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        private volatile LinkCipher linkCipher;
+        private volatile boolean requireEncrypted;
+        private boolean lastFrameEncrypted;
         private int frameLen = 0;
         private boolean escape = false;
         private boolean dropFrame = false;
@@ -642,6 +740,20 @@ public final class Protocol {
         public KissParser(CommandBufferConsumer onCommand, BufferConsumer onAx25) {
             this.onCommand = onCommand;
             this.onAx25 = onAx25;
+        }
+
+        /**
+         * Decrypts COMMAND_ENCRYPTED frames with {@code cipher}. When
+         * {@code requireEncrypted} is set, plaintext frames are dropped.
+         */
+        public void setLinkCipher(LinkCipher cipher, boolean requireEncrypted) {
+            this.linkCipher = cipher;
+            this.requireEncrypted = cipher != null && requireEncrypted;
+        }
+
+        /** Whether the frame currently being delivered arrived encrypted. */
+        public boolean isLastFrameEncrypted() {
+            return lastFrameEncrypted;
         }
 
         public void processBytes(byte[] newData) {
@@ -676,7 +788,7 @@ public final class Protocol {
         }
 
         private void appendByte(byte b) {
-            if (frameLen >= KISS_MAX_FRAME_SIZE) {
+            if (frameLen >= KISS_MAX_WIRE_FRAME_SIZE) {
                 dropFrame = true;
                 return;
             }
@@ -685,38 +797,83 @@ public final class Protocol {
 
         private void processFrame() {
             prepareFrameBuffer();
-            int kissCommandByte = frameBuffer.get(0) & 0xFF;
+            if (vendorCommandOf(frameBuffer, frameLen) == RcvCommand.COMMAND_ENCRYPTED.getValue()) {
+                LinkCipher cipher = linkCipher;
+                if (cipher == null) {
+                    return;
+                }
+                int header = 1 + KV4P_VENDOR_HEADER_LEN;
+                byte[] inner = cipher.open(frameBuffer.array(), header, frameLen - header);
+                if (inner == null || inner.length < 1) {
+                    Log.w(TAG, "Dropped an encrypted frame that failed authentication");
+                    return;
+                }
+                ByteBuffer innerBuffer = ByteBuffer.wrap(inner).order(ByteOrder.LITTLE_ENDIAN);
+                if (vendorCommandOf(innerBuffer, inner.length) == RcvCommand.COMMAND_ENCRYPTED.getValue()) {
+                    return;
+                }
+                lastFrameEncrypted = true;
+                dispatchFrame(innerBuffer, inner.length);
+                return;
+            }
+            // A plaintext HELLO still gets through: it means the radio restarted and
+            // the link must be re-keyed. It carries no secrets and grants nothing.
+            if (requireEncrypted && vendorCommandOf(frameBuffer, frameLen) != RcvCommand.COMMAND_HELLO.getValue()) {
+                return;
+            }
+            lastFrameEncrypted = false;
+            dispatchFrame(frameBuffer, frameLen);
+        }
+
+        // Returns the kv4p command of a vendor frame, or -1 for any other frame.
+        private static int vendorCommandOf(ByteBuffer frame, int len) {
+            if (len < 1 + KV4P_VENDOR_HEADER_LEN || (frame.get(0) & 0xFF) != KISS_CMD_SETHARDWARE) {
+                return -1;
+            }
+            for (int i = 0; i < KV4P_VENDOR_PREFIX.length; i++) {
+                if (frame.get(1 + i) != KV4P_VENDOR_PREFIX[i]) {
+                    return -1;
+                }
+            }
+            if ((frame.get(5) & 0xFF) != KV4P_PROTOCOL_VERSION) {
+                return -1;
+            }
+            return frame.get(6) & 0xFF;
+        }
+
+        private void dispatchFrame(ByteBuffer frame, int len) {
+            int kissCommandByte = frame.get(0) & 0xFF;
             int kissPort = kissCommandByte >> 4;
             int kissCommand = kissCommandByte & 0x0F;
-            int payloadLen = frameLen - 1;
+            int payloadLen = len - 1;
 
             if (kissPort != KISS_PORT_0) {
                 return;
             }
             if (kissCommand == KISS_CMD_DATA) {
                 if (payloadLen > 0 && payloadLen <= AX25_MAX_KISS_DATA_LEN) {
-                    onAx25.accept(frameBuffer, 1, payloadLen);
+                    onAx25.accept(frame, 1, payloadLen);
                 }
             } else if (kissCommand == KISS_CMD_SETHARDWARE) {
-                processVendorFrame(payloadLen);
+                processVendorFrame(frame, payloadLen);
             }
         }
 
-        private void processVendorFrame(int payloadLen) {
+        private void processVendorFrame(ByteBuffer frame, int payloadLen) {
             if (payloadLen < KV4P_VENDOR_HEADER_LEN) {
                 return;
             }
             int payloadOffset = 1;
             for (int i = 0; i < KV4P_VENDOR_PREFIX.length; i++) {
-                if (frameBuffer.get(payloadOffset + i) != KV4P_VENDOR_PREFIX[i]) {
+                if (frame.get(payloadOffset + i) != KV4P_VENDOR_PREFIX[i]) {
                     return;
                 }
             }
-            if ((frameBuffer.get(payloadOffset + 4) & 0xFF) != KV4P_PROTOCOL_VERSION) {
+            if ((frame.get(payloadOffset + 4) & 0xFF) != KV4P_PROTOCOL_VERSION) {
                 return;
             }
 
-            int command = frameBuffer.get(payloadOffset + 5) & 0xFF;
+            int command = frame.get(payloadOffset + 5) & 0xFF;
             int commandPayloadOffset = payloadOffset + KV4P_VENDOR_HEADER_LEN;
             int commandPayloadLen = payloadLen - KV4P_VENDOR_HEADER_LEN;
             if (commandPayloadLen > PROTO_MTU) {
@@ -727,7 +884,7 @@ public final class Protocol {
                 Log.w(TAG, "Unknown KV4P vendor cmd received from ESP32: 0x" + Integer.toHexString(command) + " paramLen=" + commandPayloadLen);
                 return;
             }
-            onCommand.accept(cmd, frameBuffer, commandPayloadOffset, commandPayloadLen);
+            onCommand.accept(cmd, frame, commandPayloadOffset, commandPayloadLen);
         }
 
         private void prepareFrameBuffer() {

@@ -540,6 +540,71 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/jost"
+                    android:text="@string/encryption"
+                    android:textColor="@color/primary_deselected"
+                    android:textSize="16dp"
+                    android:layout_marginTop="24dp"/>
+
+                <Switch
+                    android:id="@+id/linkEncryptionSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/link_encryption"
+                    android:textSize="18dp"
+                    android:textColor="@color/primary"
+                    android:layout_marginTop="8dp"
+                    android:trackTintMode="add"/>
+
+                <TextView
+                    android:id="@+id/linkEncryptionHelpText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jost"
+                    android:text="@string/link_encryption_help"
+                    android:textColor="@color/primary_deselected"
+                    android:textSize="14dp"
+                    android:layout_marginTop="4dp"/>
+
+                <Switch
+                    android:id="@+id/linkRequireBluetoothSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/link_require_bluetooth"
+                    android:textSize="18dp"
+                    android:textColor="@color/primary"
+                    android:layout_marginTop="8dp"
+                    android:trackTintMode="add"/>
+
+                <TextView
+                    android:id="@+id/linkEncryptionStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jost"
+                    android:textColor="@color/primary"
+                    android:textSize="14dp"
+                    android:layout_marginTop="4dp"
+                    android:visibility="gone"/>
+
+                <Button
+                    android:id="@+id/linkPairButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/link_pairing_button"
+                    android:visibility="gone"/>
+
+                <Button
+                    android:id="@+id/firmwareOtaButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/firmware_ota_button"
+                    android:visibility="gone"/>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jost"
                     android:text="@string/advanced"
                     android:textColor="@color/primary_deselected"
                     android:textSize="16dp"
