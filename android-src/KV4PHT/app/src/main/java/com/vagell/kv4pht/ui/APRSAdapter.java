@@ -40,6 +40,7 @@ import androidx.core.text.util.LocalePreferences;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.vagell.kv4pht.R;
+import com.vagell.kv4pht.crypto.AirMessageText;
 import io.github.dkaukov.aprs.AprsEvent;
 import com.vagell.kv4pht.data.AprsFeedRow;
 
@@ -234,7 +235,7 @@ public class APRSAdapter extends RecyclerView.Adapter<APRSAdapter.APRSViewHolder
                 break;
             case AprsEvent.MESSAGE_TYPE:
                 holder.setToCallsign(aprsEvent.getToCallsign());
-                holder.setMsgBody(aprsEvent.getBody());
+                holder.setMsgBody(AirMessageText.display(aprsEvent.getBody()));
                 int displayedDeliveryState = displayedDeliveryState(
                     aprsEvent.getDeliveryState(), retryMessagesEnabled);
                 holder.setDeliveryState(displayedDeliveryState);
