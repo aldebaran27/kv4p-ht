@@ -50,6 +50,8 @@ import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.vagell.kv4pht.BuildConfig;
 import com.vagell.kv4pht.R;
+import com.vagell.kv4pht.crypto.AirCrypto;
+import com.vagell.kv4pht.crypto.SecretStore;
 import com.vagell.kv4pht.data.AprsFeedPolicy;
 import com.vagell.kv4pht.data.AppSetting;
 import com.vagell.kv4pht.data.PhysicalButtonSetting;
@@ -99,6 +101,7 @@ public class SettingsActivity extends AppCompatActivity {
     private boolean radioAudioServiceBound = false;
     private boolean doneClicked = false;
     private String repeaterBookApiKey = null;
+    private SecretStore secretStore = null;
 
     private int initialSquelch = 0;
     private boolean initialEmphasis = false;
@@ -360,6 +363,8 @@ public class SettingsActivity extends AppCompatActivity {
                 String mhz = getString(R.string.mhz);
                 setTextIfPresent(settings, AppSetting.SETTING_CALLSIGN, R.id.callsignTextInputEditText);
                 setSwitchIfPresent(settings, AppSetting.SETTING_STICKY_PTT, R.id.stickyPTTSwitch);
+                setSwitchIfPresent(settings, AppSetting.SETTING_AIR_ENCRYPTION, R.id.airEncryptionSwitch);
+                updateAirKeyStatus();
                 setPhysicalButtonAction(R.id.physicalButton1Action,
                     settings.get(PhysicalButtonSetting.BUTTON_1));
                 setPhysicalButtonAction(R.id.physicalButton2Action,
@@ -552,6 +557,119 @@ public class SettingsActivity extends AppCompatActivity {
         attachSwitch(R.id.aprsIgateSwitch, this::setAprsIgate);
         attachSwitch(R.id.aprsIsDisplaySwitch, this::setAprsIsDisplay);
         attachPairingSection();
+        attachSwitch(R.id.airEncryptionSwitch, this::onAirEncryptionSwitched);
+    }
+
+    // === On-air encryption ===
+
+    private SecretStore secretStore() {
+        if (secretStore == null) {
+            secretStore = new SecretStore(getApplicationContext());
+        }
+        return secretStore;
+    }
+
+    private void onAirEncryptionSwitched(boolean enabled) {
+        if (!enabled) {
+            setAirEncryption(false);
+            return;
+        }
+        Switch airSwitch = findViewById(R.id.airEncryptionSwitch);
+        if (secretStore().getGroupKey() == null) {
+            Toast.makeText(this, R.string.air_group_key_required, Toast.LENGTH_LONG).show();
+            airSwitch.setChecked(false);
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.air_encryption_warning_title)
+            .setMessage(R.string.air_encryption_warning)
+            .setNegativeButton(R.string.cancel_display, (dialog, which) -> airSwitch.setChecked(false))
+            .setOnCancelListener(dialog -> airSwitch.setChecked(false))
+            .setPositiveButton(R.string.turn_on, (dialog, which) -> setAirEncryption(true))
+            .show();
+    }
+
+    private void setAirEncryption(boolean enabled) {
+        saveAppSettingAsync(AppSetting.SETTING_AIR_ENCRYPTION, Boolean.toString(enabled));
+        if (radioAudioService != null) {
+            radioAudioService.setAirEncryptionEnabled(enabled);
+        }
+    }
+
+    public void airGroupKeyButtonClicked(View view) { // NOSONAR S1172: XML onClick signature requires View.
+        View content = getLayoutInflater().inflate(R.layout.dialog_air_group_key, null);
+        TextInputEditText keyEditText = content.findViewById(R.id.airGroupKeyEditText);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.air_group_key)
+            .setView(content)
+            .setNegativeButton(R.string.cancel_display, (dialog, which) -> dialog.dismiss())
+            .setNeutralButton(R.string.air_group_key_generate, null)
+            .setPositiveButton(R.string.save_display, (dialog, which) -> {
+                CharSequence text = keyEditText.getText();
+                saveGroupKey(text == null ? "" : text.toString());
+            });
+        AlertDialog keyDialog = builder.create();
+        keyDialog.setOnShowListener(dialog -> {
+            Window window = keyDialog.getWindow();
+            if (window != null) {
+                window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT);
+            }
+            // Keep the dialog open so the generated key can be copied and shared.
+            keyDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                keyEditText.setText(AirCrypto.generateGroupKeyText()));
+        });
+        keyDialog.show();
+    }
+
+    private void saveGroupKey(String secret) {
+        if (secret.trim().isEmpty()) {
+            secretStore().removeGroupKey();
+            this.<Switch>findViewById(R.id.airEncryptionSwitch).setChecked(false);
+            if (radioAudioService != null) {
+                radioAudioService.reloadAirKeys();
+            }
+            updateAirKeyStatus();
+            return;
+        }
+        TextView status = findViewById(R.id.airGroupKeyStatusText);
+        status.setText(R.string.air_group_key_saving);
+        // A passphrase goes through PBKDF2, which takes a moment.
+        threadPoolExecutor.execute(() -> {
+            boolean saved;
+            try {
+                byte[] key = AirCrypto.deriveGroupKey(secret);
+                saved = secretStore().putGroupKey(key);
+                java.util.Arrays.fill(key, (byte) 0);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Unable to derive group key", e);
+                saved = false;
+            }
+            final boolean ok = saved;
+            runOnUiThread(() -> {
+                if (!ok) {
+                    Toast.makeText(this, R.string.air_group_key_save_failed, Toast.LENGTH_LONG).show();
+                }
+                if (radioAudioService != null) {
+                    radioAudioService.reloadAirKeys();
+                }
+                updateAirKeyStatus();
+            });
+        });
+    }
+
+    private void updateAirKeyStatus() {
+        TextView keyStatus = findViewById(R.id.airGroupKeyStatusText);
+        if (keyStatus == null) {
+            return;
+        }
+        byte[] groupKey = secretStore().getGroupKey();
+        if (groupKey == null) {
+            keyStatus.setText(R.string.air_group_key_not_set);
+        } else {
+            keyStatus.setText(getString(R.string.air_group_key_set, AirCrypto.fingerprint(groupKey)));
+            java.util.Arrays.fill(groupKey, (byte) 0);
+        }
     }
 
     // === Radio pairing (see RadioSecurity) ===

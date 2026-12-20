@@ -39,5 +39,6 @@ Debug APK: `android-src/KV4PHT/app/build/outputs/apk/debug/app-debug.apk`.
 - PCB files: `pcb/`
 - 3D-printed cases: `3d-print-case/`
 - Pairing your phone with the radio: [PAIRING.md](PAIRING.md)
+- Optional on-air encryption of FreeDV voice and APRS messages, where your license allows it: [ON-AIR-ENCRYPTION.md](ON-AIR-ENCRYPTION.md)
 - Firmware updates over Bluetooth: [docs/ota-updates.md](docs/ota-updates.md)
 - Common problems: [FAQ.md](FAQ.md)
