@@ -71,6 +71,9 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 import com.vagell.kv4pht.BuildConfig;
 import com.vagell.kv4pht.R;
+import com.vagell.kv4pht.crypto.AirCrypto;
+import com.vagell.kv4pht.crypto.AirMessageText;
+import com.vagell.kv4pht.crypto.FreeDvCipher;
 import com.vagell.kv4pht.crypto.SecretStore;
 import io.github.dkaukov.aprs.AprsController;
 import io.github.dkaukov.aprs.BeaconData;
@@ -240,6 +243,10 @@ public class RadioAudioService extends Service {
     private SecretStore secretStore;
     private LinkSecurityController linkSecurity;
     private boolean lastHelloEncrypted = false;
+    private volatile boolean airEncryptionEnabled = false;
+    private volatile AirCrypto.Keys airKeys;
+    private volatile FreeDvCipher freeDvTxCipher;
+    private volatile FreeDvCipher freeDvRxCipher;
     private int usbConnectAttemptSeq = 0;
     private int activeUsbConnectAttemptId = 0;
 
@@ -442,6 +449,7 @@ public class RadioAudioService extends Service {
     private synchronized SecretStore secretStore() {
         if (secretStore == null) {
             secretStore = new SecretStore(this);
+            AirMessageText.setUndecryptableLabel(getString(R.string.encrypted_message_unreadable));
         }
         return secretStore;
     }
@@ -525,6 +533,33 @@ public class RadioAudioService extends Service {
     public boolean isLinkEncrypted() {
         LinkSecurityController controller = linkSecurity;
         return controller != null && controller.isEncrypted();
+    }
+
+    /** Turns on-air encryption of FreeDV voice and APRS messages on or off. */
+    public void setAirEncryptionEnabled(boolean enabled) {
+        airEncryptionEnabled = enabled;
+        reloadAirKeys();
+    }
+
+    /**
+     * Re-reads the group key. Messages are decrypted for display whenever a key
+     * is stored; voice and outgoing messages are encrypted only when enabled.
+     */
+    public void reloadAirKeys() {
+        byte[] groupKey = secretStore().getGroupKey();
+        AirCrypto.Keys keys = groupKey != null ? new AirCrypto.Keys(groupKey) : null;
+        if (groupKey != null) {
+            java.util.Arrays.fill(groupKey, (byte) 0);
+        }
+        AirMessageText.setKeys(keys);
+        AirCrypto.Keys active = airEncryptionEnabled ? keys : null;
+        airKeys = active;
+        freeDvTxCipher = active != null ? new FreeDvCipher(active) : null;
+        freeDvRxCipher = active != null ? new FreeDvCipher(active) : null;
+    }
+
+    public boolean isAirEncryptionActive() {
+        return airKeys != null;
     }
 
     private final LinkSecurityController.Host linkSecurityHost = new LinkSecurityController.Host() {
@@ -929,7 +964,7 @@ public class RadioAudioService extends Service {
             if (!forLocal) return;
             handler.post(() -> callbacks.showNotification(MESSAGE_NOTIFICATION_CHANNEL_ID,
                 MESSAGE_NOTIFICATION_TO_YOU_ID, event.getFromCallsign() + " messaged you",
-                event.getBody(), INTENT_OPEN_CHAT));
+                AirMessageText.display(event.getBody()), INTENT_OPEN_CHAT));
         }
 
         @Override public AprsController.RfTransmission submitRf(APRSPacket packet, Long requestedFrequencyHz,
@@ -3343,6 +3378,14 @@ public class RadioAudioService extends Service {
             codec2HasPendingInput = false;
             if (codec2TxSamples == Codec2.PCM_SAMPLES) {
                 codec2.encode(codec2TxPcm, codec2Frame);
+                FreeDvCipher cipher = freeDvTxCipher;
+                if (cipher != null) {
+                    byte[] lead = cipher.leadFrameIfNewTransmission(android.os.SystemClock.elapsedRealtime());
+                    if (lead != null) {
+                        sender.txDigital(lead);
+                    }
+                    cipher.encrypt(codec2Frame);
+                }
                 sender.txDigital(codec2Frame);
                 codec2TxSamples = 0;
             }
@@ -3569,6 +3612,10 @@ public class RadioAudioService extends Service {
         if (!freeDv2400bEnabled || codec2 == null || param == null || !param.hasArray()
             || len != Codec2.FRAME_BYTES || offset < 0 || param.limit() < offset + len) return;
         System.arraycopy(param.array(), offset, codec2Frame, 0, Codec2.FRAME_BYTES);
+        FreeDvCipher cipher = freeDvRxCipher;
+        if (cipher != null && !cipher.decrypt(codec2Frame, android.os.SystemClock.elapsedRealtime())) {
+            return;  // First frame of an encrypted transmission: random lead-in.
+        }
         decodeAndPlayFreeDvFrame(codec2Frame);
     }
 
@@ -3783,8 +3830,19 @@ public class RadioAudioService extends Service {
      * @param text The message text to send.
      */
     public void sendChatMessage(String to, String text) {
-        // Sanitize message text
-        final String outText = text.replace('|', ' ').replace('~', ' ').replace('{', ' ');
+        AirCrypto.Keys keys = airKeys;
+        final String outText;
+        if (keys != null) {
+            // Ciphertext is base64url, which never contains the characters APRS reserves.
+            if (!AirCrypto.fitsInMessage(text)) {
+                callbacks.chatError(getString(R.string.encrypted_message_too_long, AirCrypto.MAX_MESSAGE_BYTES));
+                return;
+            }
+            outText = AirCrypto.encryptMessage(keys, text);
+        } else {
+            // Sanitize message text
+            outText = text.replace('|', ' ').replace('~', ' ').replace('{', ' ');
+        }
         final String targetCallsign = (to == null || to.trim().isEmpty()) ? "BLN1CQ" : to;
         if (callsign.trim().isEmpty()) {
             Log.d(TAG, "Error: Tried to send message with no sender callsign.");

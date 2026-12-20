@@ -40,4 +40,5 @@ Debug APK: `android-src/KV4PHT/app/build/outputs/apk/debug/app-debug.apk`.
 - 3D-printed cases: `3d-print-case/`
 - Common problems: [FAQ.md](FAQ.md)
 - Optional pairing, so only your phone can control the radio: [PAIRING.md](PAIRING.md)
+- Optional on-air encryption of FreeDV voice and APRS messages, where your license allows it: [ON-AIR-ENCRYPTION.md](ON-AIR-ENCRYPTION.md)
 - Firmware updates over Bluetooth: [docs/ota-updates.md](docs/ota-updates.md)

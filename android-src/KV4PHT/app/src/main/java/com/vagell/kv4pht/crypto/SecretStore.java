@@ -35,7 +35,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Stores the per-radio link keys. Each secret is
+ * Stores the per-radio link keys and the on-air group key. Each secret is
  * encrypted with a non-exportable AES key held in the Android Keystore before
  * it is written to private SharedPreferences, and the preferences file is
  * excluded from backups (see res/xml/backup_rules.xml).
@@ -44,6 +44,7 @@ public final class SecretStore {
     private static final String TAG = SecretStore.class.getSimpleName();
     static final String PREFS_NAME = "kv4p_secrets";
     private static final String LINK_PREFIX = "link:";
+    private static final String GROUP_KEY = "air_group_key";
 
     /** Encrypts secrets at rest. */
     public interface Wrapper {
@@ -76,6 +77,18 @@ public final class SecretStore {
         if (deviceName != null) {
             prefs.edit().remove(LINK_PREFIX + deviceName).apply();
         }
+    }
+
+    public byte[] getGroupKey() {
+        return get(GROUP_KEY);
+    }
+
+    public boolean putGroupKey(byte[] key) {
+        return put(GROUP_KEY, key);
+    }
+
+    public void removeGroupKey() {
+        prefs.edit().remove(GROUP_KEY).apply();
     }
 
     private byte[] get(String name) {

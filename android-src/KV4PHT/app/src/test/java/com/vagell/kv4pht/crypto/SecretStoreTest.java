@@ -86,18 +86,27 @@ public class SecretStoreTest {
     }
 
     @Test
+    public void groupKeyRoundTripsAndRemoves() {
+        byte[] k = LinkCrypto.randomBytes(32);
+        assertTrue(store.putGroupKey(k));
+        assertArrayEquals(k, store.getGroupKey());
+        store.removeGroupKey();
+        assertNull(store.getGroupKey());
+    }
+
+    @Test
     public void wrongLengthsAndNullNamesAreRejected() {
-        assertFalse(store.putLinkKey("kv4p-vhf-AAAAAA", new byte[16]));
+        assertFalse(store.putGroupKey(new byte[16]));
         assertFalse(store.putLinkKey(null, new byte[32]));
         assertNull(store.getLinkKey(null));
     }
 
     @Test
     public void unreadableSecretIsDiscarded() {
-        assertTrue(store.putLinkKey("kv4p-vhf-AAAAAA", LinkCrypto.randomBytes(32)));
+        assertTrue(store.putGroupKey(LinkCrypto.randomBytes(32)));
         wrapper.broken = true;
-        assertNull(store.getLinkKey("kv4p-vhf-AAAAAA"));
+        assertNull(store.getGroupKey());
         wrapper.broken = false;
-        assertNull(store.getLinkKey("kv4p-vhf-AAAAAA"));
+        assertNull(store.getGroupKey());
     }
 }

@@ -605,6 +605,79 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/jost"
+                    android:text="@string/air_encryption_section"
+                    android:textColor="@color/primary_deselected"
+                    android:textSize="16dp"
+                    android:layout_marginTop="24dp"/>
+
+                <Switch
+                    android:id="@+id/airEncryptionSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/air_encryption"
+                    android:textSize="18dp"
+                    android:textColor="@color/primary"
+                    android:layout_marginTop="16dp"
+                    android:trackTintMode="add"/>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/jost"
+                        android:text="@string/air_group_key"
+                        android:textColor="@color/primary"
+                        android:textSize="18dp"
+                        android:layout_gravity="center_vertical"
+                        android:labelFor="@id/airGroupKeyButton"/>
+
+                    <TextView
+                        android:id="@+id/airGroupKeyStatusText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="@font/jost"
+                        android:text="@string/air_group_key_not_set"
+                        android:textColor="@color/primary_deselected"
+                        android:textSize="16dp"
+                        android:layout_marginStart="12dp"
+                        android:layout_gravity="center_vertical"/>
+
+                    <Button
+                        android:id="@+id/airGroupKeyButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_weight="0"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:text="@string/edit"
+                        android:textSize="16dp"
+                        android:textFontWeight="500"
+                        android:textColor="@color/primary"
+                        android:textAllCaps="true"
+                        android:onClick="airGroupKeyButtonClicked"
+                        android:layout_gravity="end"
+                        android:textAlignment="viewEnd"
+                        android:padding="0dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jost"
+                    android:text="@string/air_encryption_note"
+                    android:textColor="@color/primary_deselected"
+                    android:textSize="14dp"
+                    android:layout_marginTop="4dp"/>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jost"
                     android:text="@string/advanced"
                     android:textColor="@color/primary_deselected"
                     android:textSize="16dp"
