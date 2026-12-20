@@ -199,8 +199,11 @@ uint8_t getFirmwareFeatures() {
     | (hw.features.hasPhysPTT ? FEATURE_HAS_PHY_PTT : 0)
     | FEATURE_HAS_ESP32_AFSK
     | FEATURE_HAS_FREEDV_2400B
-    | nvsStatusFeatureBits(hwConfigMissingAtBoot);
+    | nvsStatusFeatureBits(hwConfigMissingAtBoot)
+    | FEATURE_HAS_LINK_CRYPTO
+    | (linkKeyConfig.keySet ? FEATURE_LINK_KEY_SET : 0);
 }
+
 
 Mode rxIdleMode() {
   return protocolAnySessionFlag(HOST_STATE_RX_AUDIO_OPEN) ? MODE_RX : MODE_STOPPED;
@@ -264,6 +267,12 @@ DeviceState currentDeviceState(uint16_t sessionFlags = 0) {
     .lastError = lastDeviceStateError,
     .latestRssi = latestRssi,
   };
+}
+
+// Sends HELLO on one session. On a session that must be encrypted and is not
+// yet, sendHello() redacts the device state (see protocol.h).
+void sendSessionHello(ProtocolSession &session) {
+  sendHello(session, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(session.flags), deviceName);
 }
 
 void sendCurrentDeviceState() {
@@ -389,8 +398,14 @@ void setMode(Mode newMode) {
 }
 
 void setup() {
+  // First: if this is a new firmware that keeps crashing, go back to the old one.
+  otaBootCheck();
   boardSetup();
   loadPersistedRadioState();
+  linkKeyStoreLoad();
+  linkPairingBoardHasButton = hw.features.hasPhysPTT;
+  otaTransmitting = []() { return mode == MODE_TX; };
+  protocolSessionHelloSender = &sendSessionHello;
   // Communication with Android via USB cable
   Serial.setRxBufferSize(USB_BUFFER_SIZE);
   Serial.setTxBufferSize(USB_BUFFER_SIZE);
@@ -447,7 +462,7 @@ void setup() {
   if (radioModuleStatus == RADIO_MODULE_FOUND) {
     reconcileDesiredState(false);
   }
-  sendHello(protocolUsbSession, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(protocolUsbSession.flags), deviceName);
+  sendSessionHello(protocolUsbSession);
   _LOGI("Setup is finished");
 }
 
@@ -717,13 +732,15 @@ void bluetoothLoop() {
     bluetoothProtocolConnected = true;
     protocolBtSession.connected = true;
     bluetoothParser.reset();
-    sendHello(protocolBtSession, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(protocolBtSession.flags), deviceName);
+    linkResetSession(protocolBtSession);
+    sendSessionHello(protocolBtSession);
   } else if (!connected && bluetoothProtocolConnected) {
     bluetoothProtocolConnected = false;
     protocolBtSession.connected = false;
     uint16_t oldSessionFlags = protocolBtSession.flags;
     protocolBtSession.flags = 0;
     bluetoothParser.reset();
+    linkResetSession(protocolBtSession);
     if (oldSessionFlags != 0) {
       reconcileDesiredState();
     }
@@ -740,7 +757,8 @@ void bleKissLoop() {
   bool protocolReady = bleKissStream.canSend();
   if (protocolReady && !bleKissProtocolConnected) {
     bleKissParser.reset();
-    sendHello(protocolBleSession, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(protocolBleSession.flags), deviceName);
+    linkResetSession(protocolBleSession);
+    sendSessionHello(protocolBleSession);
     bleKissProtocolConnected = true;
     protocolBleSession.connected = true;
     _LOGI("BLE KISS sent HELLO after notify subscription: firmware=%u window=%u", FIRMWARE_VER, BLE_KISS_WINDOW_SIZE);
@@ -750,6 +768,7 @@ void bleKissLoop() {
     uint16_t oldSessionFlags = protocolBleSession.flags;
     protocolBleSession.flags = 0;
     bleKissParser.reset();
+    linkResetSession(protocolBleSession);
     if (oldSessionFlags != 0) {
       reconcileDesiredState();
     }
@@ -775,6 +794,10 @@ void loop() {
   debugLoop();
   ledLoop();
   buttonsLoop();
+  // Any connected host makes the buttons PTT, so they must not open pairing then.
+  otaLoop();
+  linkPairingLoop(isPhysPtt1Down || isPhysPtt2Down,
+                  protocolHasBleSession() || protocolHasBtSession() || protocolUsbSession.hostActivitySeen);
   protocolLoop();
   usbHostLoop();
   bluetoothLoop();
