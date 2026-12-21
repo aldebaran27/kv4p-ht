@@ -14,6 +14,9 @@ android {
         versionName "2.1.0.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Custom build: its own ID and name, so it installs alongside the official app.
+        applicationIdSuffix ".custom"
+        versionNameSuffix "-custom"
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments += ["room.schemaLocation": "$projectDir/schemas".toString()]
@@ -21,6 +24,15 @@ android {
         }
     }
     signingConfigs {
+        // Custom releases are signed with a key kept in GitHub secrets (see CUSTOM-BUILD.md).
+        if (System.getenv("KV4P_RELEASE_KEYSTORE")) {
+            release {
+                storeFile file(System.getenv("KV4P_RELEASE_KEYSTORE"))
+                storePassword System.getenv("KV4P_RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("KV4P_RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("KV4P_RELEASE_KEY_PASSWORD")
+            }
+        }
         debug {
             // Intentionally public and only for installable CI development builds.
             storeFile rootProject.file('config/debug.keystore')
@@ -35,6 +47,9 @@ android {
             enableUnitTestCoverage = true
         }
         release {
+            if (System.getenv("KV4P_RELEASE_KEYSTORE")) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
