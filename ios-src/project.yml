@@ -1,0 +1,44 @@
+# XcodeGen spec. Generate the Xcode project with:
+#   brew install xcodegen && cd ios-src && xcodegen
+name: KV4PHT
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+packages:
+  KV4PKit:
+    path: KV4PKit
+targets:
+  KV4PHT:
+    type: application
+    platform: iOS
+    sources:
+      - KV4PHT
+    dependencies:
+      - package: KV4PKit
+    scheme: {}   # shared scheme so CI can run `xcodebuild -scheme KV4PHT`
+    info:
+      path: KV4PHT/Info.plist
+      properties:
+        CFBundleDisplayName: kv4p HT
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiredDeviceCapabilities: [bluetooth-le]
+        UIBackgroundModes: [audio, bluetooth-central]
+        NSBluetoothAlwaysUsageDescription: kv4p HT uses Bluetooth to control your kv4p HT radio and carry its audio.
+        NSLocationWhenInUseUsageDescription: kv4p HT uses your location only when you send an APRS position beacon.
+        NSMicrophoneUsageDescription: kv4p HT uses the microphone (or your headset's mic) to transmit your voice through the radio.
+        # The app implements no encryption itself: Bluetooth pairing and link
+        # encryption are done by iOS, and SHA-256 (firmware checks) is exempt.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.kv4pht   # change to your own reverse-DNS ID
+        DEVELOPMENT_TEAM: ""                            # set your Apple team ID, or pick it in Xcode
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO
