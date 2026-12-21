@@ -23,6 +23,8 @@ accessories without Apple's paid licence, so this app is Bluetooth only.
   with the passkey the radio blinks on its LED, so the radio accepts commands
   and firmware only from your phones. What the radio transmits doesn't change.
   See `PAIRING.md`.
+- **On-air encryption** (optional) of FreeDV voice and APRS messages, where your
+  licence allows it; see `ON-AIR-ENCRYPTION.md`.
 - **Firmware updates over Bluetooth** from a paired phone (Settings › Update
   radio firmware); see `docs/ota-updates.md`.
 - Keeps working with the screen locked (background audio and Bluetooth).

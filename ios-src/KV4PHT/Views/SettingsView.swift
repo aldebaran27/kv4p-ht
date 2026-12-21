@@ -25,6 +25,7 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink("Radio pairing") { PairingSettingsView() }
+                    NavigationLink("On-air encryption") { AirEncryptionSettingsView() }
                 }
                 Section {
                     Button("Update radio firmware…") { choosingFirmware = true }
