@@ -25,6 +25,8 @@ accessories without Apple's paid licence, so this app is Bluetooth only.
   See `PAIRING.md`.
 - **On-air encryption** (optional) of FreeDV voice and APRS messages, where your
   licence allows it; see `ON-AIR-ENCRYPTION.md`.
+- **Extended transmit range** (optional, off by default) for MARS/CAP and other
+  authorizations outside the ham bands.
 - **Firmware updates over Bluetooth** from a paired phone (Settings › Update
   radio firmware); see `docs/ota-updates.md`.
 - Keeps working with the screen locked (background audio and Bluetooth).

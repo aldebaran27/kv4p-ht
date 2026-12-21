@@ -51,6 +51,14 @@ final class RadioController: ObservableObject {
             headsetButton.setEnabled(headsetButtonPtt)
         }
     }
+    /// Transmit anywhere the module can tune, not just the ham bands (MARS/CAP). Off by default.
+    @Published var extendedTxRange = UserDefaults.standard.bool(forKey: "extendedTxRange") {
+        didSet {
+            UserDefaults.standard.set(extendedTxRange, forKey: "extendedTxRange")
+            session.extendedTxRange = extendedTxRange
+            txAllowed = session.isTxAllowed
+        }
+    }
     @Published var useHeadsetMic = (UserDefaults.standard.object(forKey: "useHeadsetMic") as? Bool) ?? true {
         didSet {
             UserDefaults.standard.set(useHeadsetMic, forKey: "useHeadsetMic")
@@ -128,6 +136,7 @@ final class RadioController: ObservableObject {
             .store(in: &cancellables)
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
+        session.extendedTxRange = extendedTxRange
         aprs.sendFrame = { [weak self] frame, frequency in
             guard let self, self.isConnected else { return false }
             if frequency != nil && self.isMemoryScanning { return false } // like Android: no beacons mid-scan

@@ -298,6 +298,10 @@
     <string name="firmware_ota_flash_error">The radio couldn\'t write the firmware. Nothing was changed.</string>
     <string name="firmware_ota_timeout">The radio stopped answering during the update. Nothing was changed; try again.</string>
     <string name="firmware_ota_disconnected">The connection dropped during the update. Nothing was changed; reconnect and try again.</string>
+    <string name="extended_tx_range">Extended transmit range</string>
+    <string name="extended_tx_range_note">Allows transmitting anywhere the radio module can tune (VHF 134–174 MHz, UHF 400–480 MHz) instead of only the ham band limits above. Only for operators authorized outside the ham bands, such as MARS or CAP.</string>
+    <string name="extended_tx_range_warning_title">Transmit outside the ham bands?</string>
+    <string name="extended_tx_range_warning">kv4p HT and its radio module are not certified for commercial (FCC Part 90), GMRS or FRS (Part 95) use, so transmitting outside the amateur bands is not allowed in the US and most other countries unless you hold a specific authorization, such as MARS or CAP. You are responsible for every transmission.\n\nThe ham band limits above are ignored while this is on.</string>
     <string name="air_encryption_section">On-air encryption</string>
     <string name="air_encryption">Encrypt digital voice and APRS messages on air</string>
     <string name="air_encryption_warning_title">Encrypted transmissions</string>
