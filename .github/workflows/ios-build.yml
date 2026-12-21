@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      - ios-app-ble-pairing-ci
+      - air-encryption-v2-ci
     paths:
       - 'ios-src/**'
       - '.github/workflows/ios-build.yml'
