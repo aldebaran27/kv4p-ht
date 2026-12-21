@@ -1,0 +1,285 @@
+name: Custom release
+
+# Replays this fork's custom changes (the `custom` branch) onto each new official
+# kv4p HT release, builds and tests them, and publishes "<tag>-custom" releases.
+# See CUSTOM-BUILD.md. Scheduled runs only happen from the default branch, so make
+# `custom` this fork's default branch.
+on:
+  schedule:
+    # Daily, away from the top of the hour when scheduled Actions are busiest.
+    - cron: "43 9 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Official release tag to build on (blank = latest)
+        required: false
+      force:
+        description: Rebuild even if this release already exists
+        type: boolean
+        default: false
+
+concurrency:
+  group: custom-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/VanceVagell/kv4p-ht.git
+  CUSTOM_BRANCH: custom
+
+jobs:
+  prepare:
+    name: Rebase custom changes onto the official release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      tag: ${{ steps.check.outputs.tag }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CUSTOM_BRANCH }}
+          fetch-depth: 0
+      - name: Fetch official releases
+        run: |
+          git fetch --no-tags "$UPSTREAM" "+refs/heads/main:refs/remotes/upstream/main" "+refs/tags/v*:refs/tags/v*"
+      - name: Pick the release to build
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          tag="${INPUT_TAG:-$(git tag -l 'v*' --sort=-v:refname | head -n1)}"
+          git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "::error::No official tag $tag"; exit 1; }
+          release="${tag}-custom"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" != "true" ] && gh release view "$release" >/dev/null 2>&1; then
+            echo "$release already published."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Rebase
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The custom commits are the ones on top of the official main they were built on.
+          base=$(git merge-base HEAD upstream/main)
+          git switch -c custom-build
+          if ! git rebase --onto "$TAG" "$base" > rebase.log 2>&1; then
+            failing=$(git log -1 --format='%h %s' REBASE_HEAD 2>/dev/null || echo unknown)
+            conflicts=$(git diff --name-only --diff-filter=U | sed 's/^/- /')
+            git rebase --abort || true
+            title="Custom build: changes don't apply to $TAG"
+            body=$(printf 'The custom changes could not be replayed onto the official release **%s**.\n\nStopped at: `%s`\n\nConflicting files:\n%s\n\nFix the `%s` branch (rebase it onto %s and resolve these files), then run the **Custom release** workflow again.\n\n[Run log](%s/%s/actions/runs/%s)' \
+              "$TAG" "$failing" "$conflicts" "$CUSTOM_BRANCH" "$TAG" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+            existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body" || true
+            else
+              gh issue create --title "$title" --body "$body" \
+                || echo "::warning::Couldn't open an issue (are Issues turned on for this fork?)"
+            fi
+            cat rebase.log
+            echo "::error::Custom changes don't apply cleanly to $TAG; opened an issue."
+            exit 1
+          fi
+          git log --oneline "$TAG..HEAD" | tee custom-commits.txt
+          git bundle create "kv4p-ht-$TAG-custom.bundle" "$TAG..HEAD"
+          git archive --format=tar.gz -o source.tar.gz HEAD
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          name: custom-source
+          path: |
+            source.tar.gz
+            custom-commits.txt
+            kv4p-ht-*-custom.bundle
+          retention-days: 7
+
+  firmware:
+    name: Firmware build and tests
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: custom-source
+      - run: tar xzf source.tar.gz
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio/.cache
+          key: ${{ runner.os }}-platformio-${{ hashFiles('microcontroller-src/platformio.ini') }}
+          restore-keys: ${{ runner.os }}-platformio-
+      - name: Install PlatformIO
+        run: python -m pip install platformio==6.1.18
+      - name: Build release firmware
+        working-directory: microcontroller-src
+        run: pio run -e esp32dev-release
+      - name: Install libraries the native tests borrow from the esp32dev build
+        working-directory: microcontroller-src
+        run: pio pkg install -e esp32dev
+      - name: Run firmware tests
+        working-directory: microcontroller-src
+        run: pio test -e native-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: custom-firmware
+          path: microcontroller-src/.pio/build/esp32dev-release/firmware.bin
+          retention-days: 7
+
+  android:
+    name: Android tests and APK
+    needs: [prepare, firmware]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: custom-source
+      - run: tar xzf source.tar.gz
+      - uses: actions/download-artifact@v4
+        with:
+          name: custom-firmware
+          path: .custom-firmware
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: 'zulu'
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle') }}
+          restore-keys: ${{ runner.os }}-gradle
+      - name: Bundle the custom firmware with the app
+        working-directory: android-src/KV4PHT
+        run: |
+          ver=$(sed -n 's/.*PACKAGED_FIRMWARE_VER = \([0-9]*\);.*/\1/p' app/src/main/java/com/vagell/kv4pht/firmware/FirmwareUtils.java)
+          install -m 0644 ../../.custom-firmware/firmware.bin "app/src/main/res/raw/firmware_v${ver}.bin"
+      - name: Unit tests
+        working-directory: android-src/KV4PHT
+        run: chmod +x ./gradlew && ./gradlew testDebugUnitTest --stacktrace
+      - name: Build APK
+        working-directory: android-src/KV4PHT
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KV4P_RELEASE_KEYSTORE_BASE64 }}
+          KV4P_RELEASE_STORE_PASSWORD: ${{ secrets.KV4P_RELEASE_STORE_PASSWORD }}
+          KV4P_RELEASE_KEY_ALIAS: ${{ secrets.KV4P_RELEASE_KEY_ALIAS }}
+          KV4P_RELEASE_KEY_PASSWORD: ${{ secrets.KV4P_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export KV4P_RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
+            ./gradlew assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/kv4p-ht-custom.apk"
+            rm -f "$RUNNER_TEMP/release.jks"
+          else
+            echo "::warning::No signing key in secrets; publishing a debug-signed APK that can't update across releases."
+            ./gradlew assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/kv4p-ht-custom.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: custom-apk
+          path: kv4p-ht-custom.apk
+          retention-days: 7
+
+  ios:
+    name: iPhone build and tests
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: custom-source
+      - run: tar xzf source.tar.gz
+      - name: Test KV4PKit
+        working-directory: ios-src/KV4PKit
+        run: swift test
+      - name: Build unsigned app for iPhone
+        working-directory: ios-src
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          xcodegen
+          xcodebuild build -project KV4PHT.xcodeproj -scheme KV4PHT -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir -p dist/Payload
+          cp -R build/device/Build/Products/Release-iphoneos/KV4PHT.app dist/Payload/
+          (cd dist && zip -qry "$GITHUB_WORKSPACE/KV4PHT-custom-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: custom-ipa
+          path: KV4PHT-custom-unsigned.ipa
+          retention-days: 7
+
+  release:
+    name: Publish release
+    needs: [prepare, firmware, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE: ${{ needs.prepare.outputs.release }}
+        run: |
+          cd dist
+          mv firmware.bin "firmware-$RELEASE.bin"
+          mv kv4p-ht-custom.apk "kv4p-ht-$RELEASE.apk"
+          mv KV4PHT-custom-unsigned.ipa "KV4PHT-$RELEASE-unsigned.ipa"
+          sha256sum "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle > SHA256SUMS
+          {
+            echo "Custom build of the official kv4p HT **$TAG** with these changes on top:"
+            echo
+            echo '```'
+            cat custom-commits.txt
+            echo '```'
+            echo
+            echo "- \`kv4p-ht-$RELEASE.apk\`: Android app (installs alongside the official app as \"kv4p HT (custom)\"). It includes this firmware and can flash it over USB."
+            echo "- \`firmware-$RELEASE.bin\`: radio firmware, for updates over Bluetooth from a paired phone."
+            echo "- \`KV4PHT-$RELEASE-unsigned.ipa\`: iPhone app, unsigned (needs re-signing with your own Apple developer account to install)."
+            echo "- \`kv4p-ht-$TAG-custom.bundle\`: the exact source changes (\`git fetch <bundle> HEAD\` in a clone of the official repo)."
+            echo
+            echo "Not an official kv4p HT release."
+          } > notes.md
+          # The tag points at the official release commit; the custom source is in the bundle.
+          sha=$(git ls-remote "https://github.com/VanceVagell/kv4p-ht.git" "refs/tags/$TAG^{}" | cut -f1)
+          [ -n "$sha" ] || sha=$(git ls-remote "https://github.com/VanceVagell/kv4p-ht.git" "refs/tags/$TAG" | cut -f1)
+          if gh release view "$RELEASE" >/dev/null 2>&1; then
+            gh release upload "$RELEASE" --clobber "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" \
+              "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle SHA256SUMS
+            gh release edit "$RELEASE" --notes-file notes.md
+          else
+            gh release create "$RELEASE" --title "kv4p HT $RELEASE" --notes-file notes.md --target "$sha" \
+              "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" \
+              kv4p-ht-*-custom.bundle SHA256SUMS
+          fi
