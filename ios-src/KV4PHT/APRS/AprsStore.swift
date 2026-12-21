@@ -91,7 +91,7 @@ final class AprsStore: NSObject, ObservableObject {
     private var wantsBeaconFix = false
     private let fileURL: URL
 
-    init() {
+    override init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("aprs.json")
