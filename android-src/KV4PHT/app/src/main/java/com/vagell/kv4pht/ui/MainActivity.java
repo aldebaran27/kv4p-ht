@@ -246,6 +246,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onMemoryEdit(ChannelMemory memory) {
                 Intent intent = new Intent("com.vagell.kv4pht.EDIT_MEMORY_ACTION");
+                intent.setPackage(getPackageName()); // stay in this app if another kv4p build is installed
                 intent.putExtra(EXTRA_REQUEST_CODE, REQUEST_EDIT_MEMORY);
                 intent.putExtra(EXTRA_MEMORY_ID, memory.memoryId);
                 intent.putExtra("isVhfRadio", (radioAudioService != null && radioAudioService.getRadioType() == RadioAudioService.RadioModuleType.VHF));
@@ -1764,6 +1765,7 @@ public class MainActivity extends AppCompatActivity {
 
     public void addMemoryClicked(View view) { // NOSONAR S1172: XML onClick signature requires View.
         Intent intent = new Intent("com.vagell.kv4pht.ADD_MEMORY_ACTION");
+        intent.setPackage(getPackageName()); // stay in this app if another kv4p build is installed
         intent.putExtra(EXTRA_REQUEST_CODE, REQUEST_ADD_MEMORY);
         intent.putExtra("activeFrequencyStr", activeFrequencyStr);
         intent.putExtra("selectedMemoryGroup", selectedMemoryGroup);
@@ -1927,6 +1929,7 @@ public class MainActivity extends AppCompatActivity {
 
         // Actually start the firmware activity
         Intent intent = new Intent("com.vagell.kv4pht.FIRMWARE_ACTION");
+        intent.setPackage(getPackageName()); // stay in this app if another kv4p build is installed
         intent.putExtra(EXTRA_REQUEST_CODE, REQUEST_FIRMWARE);
         startActivityForResult(intent, REQUEST_FIRMWARE);
     }
@@ -1942,6 +1945,7 @@ public class MainActivity extends AppCompatActivity {
 
         // Actually start the find repeaters activity
         Intent intent = new Intent("com.vagell.kv4pht.FIND_REPEATERS");
+        intent.setPackage(getPackageName()); // stay in this app if another kv4p build is installed
         startActivityForResult(intent, REQUEST_FIND_REPEATERS);
     }
 
@@ -1954,6 +1958,8 @@ public class MainActivity extends AppCompatActivity {
         setScanningUi(false);
 
         Intent intent = new Intent("com.vagell.kv4pht.SETTINGS_ACTION");
+
+        intent.setPackage(getPackageName()); // stay in this app if another kv4p build is installed
         intent.putExtra(EXTRA_REQUEST_CODE, REQUEST_SETTINGS);
         RadioModuleController radioModule = radioAudioService == null ? null : radioAudioService.getRadioModule();
         if (radioAudioService != null && radioAudioService.isRadioConnected() && radioModule != null) {
