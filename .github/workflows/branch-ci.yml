@@ -7,6 +7,7 @@ on:
     branches:
       - link-encryption-ota-ci
       - air-encryption-ci
+      - ios-app-pairing-ci
   workflow_dispatch:
 
 concurrency:
