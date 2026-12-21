@@ -118,6 +118,10 @@ final class RadioController: ObservableObject {
             guard let self else { return }
             self.session.sendTxAudio(block, now: self.now)
         }
+        // FreeDV voice is encrypted only while on-air encryption is turned on.
+        keys.$airEncryptionEnabled.combineLatest(keys.$airKeys)
+            .sink { [weak self] on, airKeys in self?.session.airKeys = on ? airKeys : nil }
+            .store(in: &cancellables)
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
         session.linkKeyFor = { [weak self] name in self?.keys.linkKey(for: name) }
@@ -244,7 +248,7 @@ final class RadioController: ObservableObject {
     /// Bumped to ask open Settings sheets to close (only one sheet can show at a time).
     @Published private(set) var closeSettingsRequest = 0
 
-    /// Shows the pairing instructions (from Settings › Radio pairing).
+    /// Shows the pairing instructions (from Settings › Pairing and encryption).
     func offerPairing() {
         pairingRequired = false
         closeSettingsRequest += 1

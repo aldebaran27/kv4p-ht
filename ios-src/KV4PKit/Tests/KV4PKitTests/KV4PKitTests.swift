@@ -383,6 +383,41 @@ final class CryptoVectorTests: XCTestCase {
         XCTAssertEqual(LinkCrypto.fingerprint(Array(UInt8(0xA0)..<0xC0)), "9636-5000")
     }
 
+    func testAirVectors() throws {
+        let raw = Array(UInt8(0xA0)..<0xC0)
+        XCTAssertEqual(AirKeys.base64url(raw), "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8")
+        XCTAssertEqual(AirKeys.deriveGroupKey("oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8"), raw)
+        let keys = try XCTUnwrap(AirKeys(groupKey: raw))
+        XCTAssertEqual(hex(keys.messageEnc), "7a1baccae40a00f3314021a3f7be00d57bb1998f6731538a46227521ab5e66e7")
+        XCTAssertEqual(hex(keys.messageMac), "bf4267f0aac020d14d9fe3c81b6c11fb823a47ad290904a2d7c9f51e420412bd")
+        XCTAssertEqual(hex(keys.voice), "7b627abae08f8e9312ebb8eec8cda0e6b47401f6623eff95754d2bbfe9328642")
+        XCTAssertEqual(keys.fingerprint, "9636-5000")
+        let msg = keys.encryptMessage("Meet at 5", nonce: Array(UInt8(1)...8))
+        XCTAssertEqual(msg, "#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ")
+        XCTAssertEqual(keys.decryptMessage("#E1AQIDBAUGBwgZQHgv3QjSULrPPEctZLbRwQ"), "Meet at 5")
+        XCTAssertNil(keys.decryptMessage("#E1AQIDBAUGBwgYQHgv3QjSULrPPEctZLbRwQ"))
+    }
+
+    func testPassphrase() {
+        XCTAssertEqual(AirKeys.deriveGroupKey("correct horse battery staple").map(hexBytes),
+                       "8461ced0fac608e10675198faafc1aa687c130eabfabfacdfe668eafb6ec2b74")
+    }
+
+    func testVoiceFrames() throws {
+        let keys = try XCTUnwrap(AirKeys(groupKey: Array(UInt8(0xA0)..<0xC0)))
+        let tx = FreeDvCipher(keys: keys)
+        let lead = tx.startTransmission(lead: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x70])
+        let frame: [UInt8] = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xD0]
+        let c1 = tx.encrypt(frame)
+        let c2 = tx.encrypt(frame)
+        XCTAssertEqual(hexBytes(c1), "5043af84377970")
+        XCTAssertEqual(hexBytes(c2), "282cffaf14f440")
+        let rx = FreeDvCipher(keys: keys)
+        XCTAssertNil(rx.decrypt(lead, now: 0))
+        XCTAssertEqual(rx.decrypt(c1, now: 0.04), frame)
+        XCTAssertEqual(rx.decrypt(c2, now: 0.08), frame)
+    }
+
     /// Plays the radio's side of the handshake and checks the session ends up encrypted.
     func testSessionHandshake() throws {
         var sent: [[UInt8]] = []
@@ -680,4 +715,25 @@ final class FreeDvTests: XCTestCase {
         XCTAssertEqual(digital.count, 2)              // 1494 samples at 16 kHz = 2 frames
         XCTAssertTrue(digital.allSatisfy { $0.count == 7 })
     }
+
+    #if canImport(CryptoKit)
+    func testEncryptedFreeDvSendsLeadFrame() throws {
+        var sent: [[UInt8]] = []
+        let session = RadioSession(send: { sent.append($0) }, onEvent: { _ in })
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: sampleHello(windowSize: 8192)), now: 0)
+        session.airKeys = AirKeys(groupKey: Array(UInt8(0xA0)..<0xC0))
+        session.setFreeDv(true, now: 1)
+        XCTAssertTrue(session.pttDown(now: 2))
+        sent.removeAll()
+        let audio = tone16k(249 * 3)
+        for i in 0..<3 { session.sendTxAudio(audio[(i * 249)..<((i + 1) * 249)], now: 2.1) }
+        var parser = Kiss.Parser()
+        let digital = sent.flatMap { parser.feed($0) }.filter {
+            if case let .vendor(cmd, _) = $0 { return cmd == HostCommand.txDigital.rawValue }
+            return false
+        }
+        XCTAssertEqual(digital.count, 2) // random lead-in + one encrypted voice frame
+    }
+    #endif
 }

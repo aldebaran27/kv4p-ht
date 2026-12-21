@@ -23,11 +23,13 @@ accessories without Apple's paid licence, so this app is Bluetooth only.
   a four-step LED code check (colours, or blinks on boards without a colour
   LED), so the radio accepts commands and firmware only
   from your phone. What the radio transmits doesn't change. See `PAIRING.md`.
+- **On-air encryption** (optional) of FreeDV voice and APRS messages, where your
+  licence allows it; see `ON-AIR-ENCRYPTION.md`.
 - **Firmware updates over Bluetooth** from a paired phone (Settings › Update
   radio firmware); see `docs/ota-updates.md`.
 - Keeps working with the screen locked (background audio and Bluetooth).
 
-Pairing is in Settings › Radio pairing, and is offered automatically by a
+Pairing is in Settings › Pairing and encryption, and is offered automatically by a
 radio that requires it; see `docs/link-pairing.md`. The radio needs one USB
 flash to get firmware that supports pairing and Bluetooth updates. Not ported
 yet: repeater lookup, APRS digipeating, APRS-IS.

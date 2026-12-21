@@ -9,7 +9,7 @@ struct KV4PHTApp: App {
 
     init() {
         let keys = KeyStore()
-        let aprs = AprsStore()
+        let aprs = AprsStore(keys: keys)
         _keys = StateObject(wrappedValue: keys)
         _aprs = StateObject(wrappedValue: aprs)
         _radio = StateObject(wrappedValue: RadioController(aprs: aprs, keys: keys))

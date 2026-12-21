@@ -129,6 +129,18 @@ public final class RadioSession {
     // MARK: FreeDV digital voice
 
     private lazy var freeDvVoice = FreeDvVoicePath()
+    private var freeDvTxCipher: FreeDvCipherBox?
+    private var freeDvRxCipher: FreeDvCipherBox?
+
+    #if canImport(CryptoKit)
+    /// Group keys for on-air encryption, or nil for plain FreeDV (only set while it's turned on).
+    public var airKeys: AirKeys? {
+        didSet {
+            freeDvTxCipher = airKeys.map { FreeDvCipherBox(FreeDvCipher(keys: $0)) }
+            freeDvRxCipher = airKeys.map { FreeDvCipherBox(FreeDvCipher(keys: $0)) }
+        }
+    }
+    #endif
 
     /// Switches the radio between analog FM and FreeDV 2400B digital voice.
     public func setFreeDv(_ on: Bool, now: Double) {
@@ -226,7 +238,12 @@ public final class RadioSession {
             onEvent(.firmwareMessage(String(decoding: payload, as: UTF8.self)))
         case .rxDigital:
             guard isReady, isFreeDv, payload.count == Codec2Voice.frameBytes, let voice = freeDvVoice else { return }
-            onEvent(.rxAudio(voice.decode16k(payload)))
+            var frame = payload
+            if let cipher = freeDvRxCipher {
+                guard let plain = cipher.decrypt(payload, now: now) else { return } // lead-in: mute
+                frame = plain
+            }
+            onEvent(.rxAudio(voice.decode16k(frame)))
         }
     }
 
@@ -599,7 +616,12 @@ public final class RadioSession {
     private func sendFreeDv(_ block: ArraySlice<Int16>, now: Double) {
         guard let voice = freeDvVoice else { return }
         for frame in voice.encode16k(block) {
-            sendDigital(frame)
+            var out = frame
+            if let cipher = freeDvTxCipher {
+                if let lead = cipher.lead(now: now) { sendDigital(lead) }
+                out = cipher.encrypt(frame)
+            }
+            sendDigital(out)
         }
     }
 
@@ -684,4 +706,19 @@ public final class RadioSession {
         send(frame)
         flushPendingPackets()
     }
+}
+
+/// Keeps RadioSession compiling where CryptoKit isn't available (Linux tests).
+final class FreeDvCipherBox {
+    #if canImport(CryptoKit)
+    let cipher: FreeDvCipher
+    init(_ cipher: FreeDvCipher) { self.cipher = cipher }
+    func lead(now: Double) -> [UInt8]? { cipher.leadFrameIfNewTransmission(now: now) }
+    func encrypt(_ f: [UInt8]) -> [UInt8] { cipher.encrypt(f) }
+    func decrypt(_ f: [UInt8], now: Double) -> [UInt8]? { cipher.decrypt(f, now: now) }
+    #else
+    func lead(now: Double) -> [UInt8]? { nil }
+    func encrypt(_ f: [UInt8]) -> [UInt8] { f }
+    func decrypt(_ f: [UInt8], now: Double) -> [UInt8]? { f }
+    #endif
 }

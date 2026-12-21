@@ -99,6 +99,10 @@ struct RadioView: View {
             if radio.linkEncrypted {
                 Label("Paired", systemImage: "lock.fill").font(.footnote).foregroundStyle(.green)
             }
+            if keys.airEncryptionEnabled {
+                Label("On-air encryption on (digital modes)", systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
             if !radio.txAllowed {
                 Label("Receive only on this frequency", systemImage: "nosign")
                     .font(.footnote).foregroundStyle(.orange)

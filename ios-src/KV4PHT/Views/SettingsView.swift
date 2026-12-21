@@ -24,7 +24,7 @@ struct SettingsView: View {
                     Toggle("Sticky PTT", isOn: $radio.stickyPtt)
                 }
                 Section {
-                    NavigationLink("Radio pairing") { EncryptionSettingsView() }
+                    NavigationLink("Pairing and encryption") { EncryptionSettingsView() }
                 }
                 Section {
                     Button("Update radio firmware…") { choosingFirmware = true }
@@ -32,7 +32,7 @@ struct SettingsView: View {
                 } footer: {
                     Text(radio.linkEncrypted
                          ? "Choose a kv4p HT firmware .bin from Files. It's sent over the paired link and checked by the radio before it switches."
-                         : "Firmware can only be sent from a paired phone. Pair this phone with the radio first (Radio pairing).")
+                         : "Firmware can only be sent from a paired phone. Pair this phone with the radio first (Pairing and encryption).")
                 }
             }
             .fileImporter(isPresented: $choosingFirmware, allowedContentTypes: [.data]) { result in

@@ -31,7 +31,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: kv4p HT uses Bluetooth to control your kv4p HT radio and carry its audio.
         NSLocationWhenInUseUsageDescription: kv4p HT uses your location only when you send an APRS position beacon.
         NSMicrophoneUsageDescription: kv4p HT uses the microphone (or your headset's mic) to transmit your voice through the radio.
-        # The app uses AES-256 for the link to the radio (standard algorithms),
+        # The app uses AES-256 for the link to the radio and optional on-air encryption (standard algorithms),
         # so App Store Connect asks the export-compliance questions on upload.
         ITSAppUsesNonExemptEncryption: true
     settings:
