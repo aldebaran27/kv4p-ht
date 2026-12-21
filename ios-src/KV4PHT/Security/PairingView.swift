@@ -2,7 +2,7 @@ import KV4PKit
 import SwiftUI
 
 /// Pairing this phone with a radio over Bluetooth: instructions, then the
-/// four-colour check against the radio's LED.
+/// four-step check against the radio's LEDs (colour c = c + 1 blinks).
 struct PairingView: View {
     @EnvironmentObject var radio: RadioController
 
@@ -43,7 +43,7 @@ struct PairingView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
-                Label("Turn the radio off and on again, or hold its button for 5 seconds with no phone connected.",
+                Label("Turn the radio off and on again (or, if it has a button, hold it for 5 seconds with no phone connected).",
                       systemImage: "power")
                 Label("Then tap Pair within 2 minutes.", systemImage: "timer")
                 Label("Do this somewhere private.", systemImage: "house")
@@ -55,10 +55,11 @@ struct PairingView: View {
         case .working:
             ProgressView("Talking to the radio…")
         case .colours(let colours, let needsButton, let buttonReminder):
-            Text(buttonReminder ? "Press the radio's button, then tap They match again."
-                 : needsButton ? "The radio's light is flashing four colours. If they match these, in this order, "
-                    + "press the radio's button, then tap They match."
-                 : "The radio's light is flashing four colours. Do they match these, in this order?")
+            Text(buttonReminder ? "Press the radio's button, then tap It matches again."
+                 : "The radio is showing a four-step code, then repeating it. In each step its blue light blinks the "
+                    + "number of times shown here, and its colour light (if it has one) shows the colour. "
+                    + (needsButton ? "If it matches, in this order, press the radio's button, then tap It matches."
+                        : "Does it match, in this order?"))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 16) {
                 ForEach(Array(colours.enumerated()), id: \.offset) { _, c in
@@ -66,17 +67,23 @@ struct PairingView: View {
                         Circle()
                             .fill(Self.swatches[Int(c) % 6])
                             .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
+                            .overlay(Text("\(Int(c) % 6 + 1)")
+                                .font(.title2.bold())
+                                .foregroundStyle(Int(c) % 6 == 3 || Int(c) % 6 == 5 ? Color.black : Color.white))
                             .frame(width: 52, height: 52)
                         Text(LinkPairing.colourNames[Int(c) % 6]).font(.caption)
                     }
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(colours.map { LinkPairing.colourNames[Int($0) % 6] }.joined(separator: ", "))
+            .accessibilityLabel(colours.map { c -> String in
+                let blinks = Int(c) % 6 + 1
+                return "\(LinkPairing.colourNames[Int(c) % 6]), \(blinks) blink\(blinks == 1 ? "" : "s")"
+            }.joined(separator: "; "))
             HStack {
-                Button("They don't match", role: .destructive) { radio.cancelPairing(mismatch: true) }
+                Button("It doesn't match", role: .destructive) { radio.cancelPairing(mismatch: true) }
                     .buttonStyle(.bordered)
-                Button("They match") { radio.confirmPairing() }
+                Button("It matches") { radio.confirmPairing() }
                     .buttonStyle(.borderedProminent)
             }
             .controlSize(.large)

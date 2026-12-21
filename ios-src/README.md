@@ -20,7 +20,8 @@ accessories without Apple's paid licence, so this app is Bluetooth only.
   beacons on the current channel or 144.390 MHz.
 - **FreeDV 2400B digital voice** (Codec2 1300), when the radio's firmware supports it.
 - **Radio pairing** (same scheme as the Android app): pair over Bluetooth with
-  a four-colour LED check, so the radio accepts commands and firmware only
+  a four-step LED code check (colours, or blinks on boards without a colour
+  LED), so the radio accepts commands and firmware only
   from your phone. What the radio transmits doesn't change. See `PAIRING.md`.
 - **Firmware updates over Bluetooth** from a paired phone (Settings › Update
   radio firmware); see `docs/ota-updates.md`.

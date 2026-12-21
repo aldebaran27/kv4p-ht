@@ -139,7 +139,7 @@ extension LinkCrypto {
 }
 
 /// Bluetooth pairing crypto, matching the firmware's linkPairing.h and
-/// tools/crypto_vectors.py (P-256 ECDH, commit/reveal, four-colour check).
+/// tools/crypto_vectors.py (P-256 ECDH, commit/reveal, four-step colour/blink check).
 public enum LinkPairing {
     public static let pubLength = 65
     public enum Op: UInt8 { case commit = 1, reveal = 2, confirm = 3, cancel = 4 }

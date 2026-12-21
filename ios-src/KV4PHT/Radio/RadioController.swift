@@ -264,11 +264,11 @@ final class RadioController: ObservableObject {
         session.confirmPairing(now: now)
     }
 
-    /// The colours didn't match, or the user closed the sheet.
+    /// The code didn't match, or the user closed the sheet.
     func cancelPairing(mismatch: Bool = false) {
         session.cancelPairing()
         if mismatch {
-            pairingScreen = .failed("Pairing cancelled. If the colours didn't match, someone nearby may be interfering: "
+            pairingScreen = .failed("Pairing cancelled. If the code didn't match, someone nearby may be interfering: "
                 + "turn the radio off and on and pair again somewhere private.")
         } else {
             closePairing()
