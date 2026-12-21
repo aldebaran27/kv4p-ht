@@ -293,6 +293,8 @@ typedef struct window_update WindowUpdate;
 
 ## Link Encryption
 
+Link encryption is how the radio knows which phone it is paired with: AES-256-GCM authenticates every frame, so commands and firmware updates are accepted only from the paired phone (or USB). Encrypting the frames comes with it; transmissions on air are unchanged.
+
 Any session can switch to AES-256-GCM encryption. Once it does, every KISS frame in both directions (voice, AX.25, control, state, debug, window updates) travels inside an encrypted vendor frame. `tools/crypto_vectors.py` is the reference implementation; firmware and Android tests check its vectors.
 
 ### Keys

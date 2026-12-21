@@ -257,18 +257,18 @@
     <string name="successfully_updated_firmware_and_nvs">Successfully updated firmware and radio configuration</string>
     <string name="flash_firmware_and_nvs_menu_message">This will replace the firmware and configuration on your kv4p HT. You\'ll choose your PCB version and band next.</string>
 
-    <!-- Encryption -->
-    <string name="encryption">Encryption</string>
-    <string name="link_encryption">Encrypt radio link</string>
-    <string name="link_require_bluetooth">Require encryption over Bluetooth</string>
-    <string name="link_encryption_on">\uD83D\uDD12 The link to this radio is encrypted.</string>
-    <string name="link_encryption_needs_usb">Pair this phone with the radio over Bluetooth, or connect it by USB, to set up its encryption key.</string>
-    <string name="link_encryption_help">Encrypts voice, messages and control between this phone and the radio (USB and Bluetooth) with AES-256. Set the key up by pairing over Bluetooth or by connecting the radio by USB.</string>
-    <string name="link_encryption_required">This radio only accepts encrypted Bluetooth connections, and this phone has no key for it.</string>
-    <string name="link_key_mismatch">This radio didn\'t accept this phone\'s encryption key. It may have been paired with another phone since.</string>
+    <!-- Radio pairing (authenticated link) -->
+    <string name="encryption">Radio pairing</string>
+    <string name="link_encryption">Pair with radio</string>
+    <string name="link_require_bluetooth">Require pairing over Bluetooth</string>
+    <string name="link_encryption_on">\uD83D\uDD12 This phone is paired with the radio, and the link between them is authenticated.</string>
+    <string name="link_encryption_needs_usb">Pair this phone with the radio over Bluetooth, or connect it by USB, to set up pairing.</string>
+    <string name="link_encryption_help">Signs and encrypts every frame between this phone and the radio (USB and Bluetooth) with AES-256, so forged or altered commands are dropped. What the radio transmits doesn\'t change. Firmware updates over Bluetooth always need pairing; turn on Require pairing to keep unpaired phones from controlling the radio at all.</string>
+    <string name="link_encryption_required">This radio only accepts paired phones over Bluetooth, and this phone isn\'t paired with it.</string>
+    <string name="link_key_mismatch">This radio didn\'t accept this phone\'s pairing. It may have been paired with another phone since.</string>
     <string name="link_pairing_title">Pair with radio</string>
     <string name="link_pairing_button">Pair over Bluetooth</string>
-    <string name="link_pairing_intro">Pairing sets up the encryption key between this phone and the radio over Bluetooth. It replaces any key the radio already has, so other phones will need to pair again.</string>
+    <string name="link_pairing_intro">Pairing lets this phone control the radio over an authenticated link and update its firmware over Bluetooth. It replaces any earlier pairing, so other phones will need to pair again.</string>
     <string name="link_pairing_offer">To pair, turn the radio off and on again (or hold its button for 5 seconds with no phone connected), then tap Pair within 2 minutes. Do this somewhere private.</string>
     <string name="link_pairing_start">Pair</string>
     <string name="link_pairing_working">Talking to the radio…</string>
@@ -279,7 +279,7 @@
     <string name="link_pairing_no_match">They don\'t match</string>
     <string name="link_pairing_mismatch">Pairing cancelled. If the colours didn\'t match, someone nearby may be interfering: turn the radio off and on and pair again somewhere private.</string>
     <string name="link_pairing_done_title">Paired</string>
-    <string name="link_pairing_done">This phone is paired with the radio and the link is now encrypted.</string>
+    <string name="link_pairing_done">This phone is paired with the radio, and the link is now authenticated.</string>
     <string name="link_pairing_window_closed">The radio isn\'t accepting pairing right now. Turn it off and on again (or hold its button for 5 seconds with no phone connected), then pair within 2 minutes.</string>
     <string name="link_pairing_unsupported">The radio didn\'t answer the pairing request. Its firmware may need updating.</string>
     <string name="link_pairing_failed">The radio didn\'t accept the pairing. Try again.</string>
@@ -287,12 +287,12 @@
     <string name="link_pairing_busy">Another phone is pairing with this radio right now.</string>
     <string name="firmware_ota_button">Update firmware over Bluetooth</string>
     <string name="firmware_ota_title">Update radio firmware</string>
-    <string name="firmware_ota_confirm">Send the firmware in this app to the radio over the encrypted link? It takes a minute or two. The radio keeps working until it restarts at the end, and goes back to its old firmware if the new one fails to start.</string>
+    <string name="firmware_ota_confirm">Send the firmware in this app to the radio over the paired link? It takes a minute or two. The radio keeps working until it restarts at the end, and goes back to its old firmware if the new one fails to start.</string>
     <string name="firmware_ota_start">Update</string>
     <string name="firmware_ota_sending">Sending firmware: %1$d%%</string>
     <string name="firmware_ota_done">The radio accepted the new firmware and is restarting. It will reconnect in a few seconds.</string>
     <string name="firmware_ota_unsupported">The radio\'s firmware doesn\'t support updates over Bluetooth. Update it by USB once.</string>
-    <string name="firmware_ota_not_authorized">Firmware can only be sent over an encrypted link. Pair this phone with the radio first.</string>
+    <string name="firmware_ota_not_authorized">Firmware can only be sent from a paired phone. Pair this phone with the radio first.</string>
     <string name="firmware_ota_busy">The radio is transmitting or another phone is updating it. Try again in a moment.</string>
     <string name="firmware_ota_too_large">This firmware is too big for the radio.</string>
     <string name="firmware_ota_verify_failed">The radio rejected the firmware image. Nothing was changed.</string>
@@ -307,5 +307,5 @@
         <item>Purple</item>
         <item>White</item>
     </string-array>
-    <string name="link_key_setup_failed">The radio couldn\'t save its encryption key.</string>
+    <string name="link_key_setup_failed">The radio couldn\'t save its pairing key.</string>
 </resources>

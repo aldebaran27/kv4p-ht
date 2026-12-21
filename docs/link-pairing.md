@@ -1,11 +1,12 @@
-# Bluetooth pairing for the encrypted link
+# Bluetooth pairing
 
-Pairing sets the radio's link key over Bluetooth, so a phone doesn't need USB
-(or another phone) to turn on link encryption. It works the same from the
-Android and iPhone apps. Implementations: firmware `linkPairing.h`, Android
-`crypto/LinkPairing.java` + `LinkSecurityController`, iOS `KV4PKit`
-(`LinkPairing`, `RadioSession`). `tools/crypto_vectors.py` is the shared
-reference; all three test suites assert its vectors.
+Pairing sets the radio's link key over Bluetooth, so a phone doesn't need a USB
+cable to become the radio's paired phone. The link key authenticates (and
+encrypts) every frame, so the radio can tell the paired phone's commands and
+firmware updates from anyone else's. See [PAIRING.md](../PAIRING.md).
+Implementations: firmware `linkPairing.h`, Android `crypto/LinkPairing.java` +
+`LinkSecurityController`. `tools/crypto_vectors.py` is the shared reference;
+both test suites assert its vectors.
 
 ## Using it
 
@@ -15,12 +16,12 @@ reference; all three test suites assert its vectors.
 3. The radio's LED flashes four colours, then pauses, and repeats. The app
    shows four colours. If they match, tap **They match** (on boards with a
    button, press the radio's button first).
-4. The app saves the key and the link is encrypted from then on.
+4. The app saves the key, and the link is authenticated from then on.
 
-A radio that requires encryption and doesn't know the phone offers pairing
-instead of refusing the connection. Pairing again replaces the key, so other
-phones need to pair again too. Once encrypted, either app can make the radio
-refuse unencrypted Bluetooth connections, or turn link encryption off.
+If the radio requires pairing and doesn't know the phone, the app offers
+pairing instead of failing. Pairing again replaces the key, so other phones
+need to pair again too. Once paired, the app can make the radio refuse unpaired
+Bluetooth connections, or remove the pairing.
 
 ## Why it's safe
 

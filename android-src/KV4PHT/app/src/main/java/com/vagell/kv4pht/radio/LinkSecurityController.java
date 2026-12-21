@@ -61,7 +61,7 @@ final class LinkSecurityController {
         void onLinkStateChanged();
         /** Bluetooth pairing progress, for the UI. */
         void onPairing(PairingUpdate update);
-        /** Pairing set a key, so "Encrypt radio link" is now on; persist that setting. */
+        /** Pairing set a key, so "Pair with radio" is now on; persist that setting. */
         void linkEncryptionEnabledByPairing();
     }
 

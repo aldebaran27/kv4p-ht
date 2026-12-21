@@ -516,7 +516,7 @@ public class RadioAudioService extends Service {
         return linkSecurity;
     }
 
-    /** Applies the "Encrypt radio link" settings. */
+    /** Applies the "Pair with radio" settings. */
     public void setLinkEncryption(boolean enabled, boolean requireBluetooth) {
         handler.post(() -> linkSecurity().setSettings(enabled, requireBluetooth));
     }

@@ -5,14 +5,14 @@ The app can send new firmware to the radio over its link. It works over Bluetoot
 ## Using it
 
 1. Flash firmware that supports updates once, by USB. Older firmware can't receive updates this way.
-2. Pair the phone with the radio so the link is encrypted ([ENCRYPTION.md](../ENCRYPTION.md)).
+2. Pair the phone with the radio ([PAIRING.md](../PAIRING.md)).
 3. In **Settings**, tap **Update firmware over Bluetooth**, then **Update**.
 
 The radio keeps working while the image is sent, which takes a minute or two over BLE. At the end it checks the image and restarts into it.
 
 ## Safety
 
-* **Who can update.** Only an encrypted session (a paired phone) or the USB session can. Plaintext Bluetooth gets `NOT_AUTHORIZED`, so nobody else in range can push firmware.
+* **Who can update.** Only a paired phone or the USB session can. Plaintext Bluetooth gets `NOT_AUTHORIZED`, so nobody else in range can push firmware.
 * **Not while transmitting.** The radio answers `BUSY` while it is transmitting or while another session is updating.
 * **Checked before use.** The image goes into the inactive app slot (1.875 MB in the `min_spiffs` partition table). The radio switches to it only if its SHA-256 matches and it has a valid ESP32 app header (`0xE9` magic and app descriptor). Otherwise nothing changes.
 * **Rollback.** If the new firmware restarts more than 3 times before it has run for 30 seconds, the radio switches back to the previous firmware. This is done in software, so it works with any bootloader.
