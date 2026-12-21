@@ -366,6 +366,7 @@ public class SettingsActivity extends AppCompatActivity {
                 setSwitchIfPresent(settings, AppSetting.SETTING_LINK_ENCRYPTION, R.id.linkEncryptionSwitch);
                 setSwitchIfPresent(settings, AppSetting.SETTING_LINK_REQUIRE_BLUETOOTH, R.id.linkRequireBluetoothSwitch);
                 setSwitchIfPresent(settings, AppSetting.SETTING_AIR_ENCRYPTION, R.id.airEncryptionSwitch);
+                setSwitchIfPresent(settings, AppSetting.SETTING_EXTENDED_TX_RANGE, R.id.extendedTxRangeSwitch);
                 updateEncryptionStatus();
                 setPhysicalButtonAction(R.id.physicalButton1Action,
                     settings.get(PhysicalButtonSetting.BUTTON_1));
@@ -584,6 +585,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
         attachSwitch(R.id.linkRequireBluetoothSwitch, enabled -> applyLinkEncryption());
         attachSwitch(R.id.airEncryptionSwitch, this::onAirEncryptionSwitched);
+        attachSwitch(R.id.extendedTxRangeSwitch, this::onExtendedTxRangeSwitched);
     }
 
     // === Encryption ===
@@ -630,6 +632,28 @@ public class SettingsActivity extends AppCompatActivity {
             .setOnCancelListener(dialog -> airSwitch.setChecked(false))
             .setPositiveButton(R.string.turn_on, (dialog, which) -> setAirEncryption(true))
             .show();
+    }
+
+    private void onExtendedTxRangeSwitched(boolean enabled) {
+        if (!enabled) {
+            setExtendedTxRange(false);
+            return;
+        }
+        Switch extSwitch = findViewById(R.id.extendedTxRangeSwitch);
+        new MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.extended_tx_range_warning_title)
+            .setMessage(R.string.extended_tx_range_warning)
+            .setNegativeButton(R.string.cancel_display, (dialog, which) -> extSwitch.setChecked(false))
+            .setOnCancelListener(dialog -> extSwitch.setChecked(false))
+            .setPositiveButton(R.string.turn_on, (dialog, which) -> setExtendedTxRange(true))
+            .show();
+    }
+
+    private void setExtendedTxRange(boolean enabled) {
+        saveAppSettingAsync(AppSetting.SETTING_EXTENDED_TX_RANGE, Boolean.toString(enabled));
+        if (radioAudioService != null) {
+            radioAudioService.setExtendedTxRange(enabled);
+        }
     }
 
     private void setAirEncryption(boolean enabled) {

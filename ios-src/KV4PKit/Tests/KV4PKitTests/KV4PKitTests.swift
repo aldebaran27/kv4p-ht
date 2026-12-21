@@ -128,6 +128,19 @@ final class RadioSessionTests: XCTestCase {
         XCTAssertTrue(desiredStates().last?.flags.contains(.pttRequested) ?? false)
     }
 
+    func testExtendedTxRangeUsesModuleRange() {
+        let session = makeSession()
+        session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,
+                                               payload: sampleHello(windowSize: 1024)), now: 0)
+        session.tune(rxMHz: 143.9, now: 1)   // outside 2 m, inside the 134-174 module range
+        XCTAssertFalse(session.isTxAllowed)
+        session.extendedTxRange = true
+        XCTAssertTrue(session.isTxAllowed)
+        XCTAssertFalse(session.allowsTx(175))  // still limited to what the module can tune
+        session.extendedTxRange = false
+        XCTAssertFalse(session.isTxAllowed)
+    }
+
     func testDesiredStateWaitsForWindowCredit() {
         let session = makeSession()
         session.receive(Kiss.encodeVendorFrame(command: DeviceCommand.hello.rawValue,

@@ -189,6 +189,7 @@ public class RadioAudioService extends Service {
 
     @Setter
     private float minTxFreq = min2mTxFreq;
+    private volatile boolean extendedTxRange = false;
     @Setter
     private float maxTxFreq = max2mTxFreq;
 
@@ -3126,8 +3127,25 @@ public class RadioAudioService extends Service {
         scheduleConnectionStatePublish();
     }
 
+    /**
+     * Extended transmit range: allow TX anywhere in the radio module's range instead of
+     * only the amateur band limits. For licensees authorized outside the ham bands
+     * (MARS, CAP); off by default.
+     */
+    public void setExtendedTxRange(boolean enabled) {
+        extendedTxRange = enabled;
+        updateTxLimitsForBand();
+    }
+
+    public boolean isExtendedTxRange() {
+        return extendedTxRange;
+    }
+
     public void updateTxLimitsForBand() {
-        if (RadioModuleType.VHF.equals(getRadioType())) {
+        if (extendedTxRange && getMinRadioFreq() > 0 && getMaxRadioFreq() < 999.0f) {
+            setMinTxFreq(getMinRadioFreq());
+            setMaxTxFreq(getMaxRadioFreq());
+        } else if (RadioModuleType.VHF.equals(getRadioType())) {
             setMinTxFreq(min2mTxFreq);
             setMaxTxFreq(max2mTxFreq);
         } else if (RadioModuleType.UHF.equals(getRadioType())) {

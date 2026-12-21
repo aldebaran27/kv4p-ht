@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject var radio: RadioController
     @Environment(\.dismiss) private var dismiss
     @State private var choosingFirmware = false
+    @State private var confirmExtendedTx = false
 
     var body: some View {
         NavigationStack {
@@ -24,6 +25,15 @@ struct SettingsView: View {
                     Toggle("Sticky PTT", isOn: $radio.stickyPtt)
                 }
                 Section {
+                    Toggle("Extended transmit range", isOn: Binding(
+                        get: { radio.extendedTxRange },
+                        set: { on in if on { confirmExtendedTx = true } else { radio.extendedTxRange = false } }))
+                } footer: {
+                    Text("Allows transmitting anywhere the radio module can tune (VHF 134–174 MHz, UHF 400–480 MHz) "
+                         + "instead of only 144–148 and 420–450 MHz. Only for operators authorized outside the ham "
+                         + "bands, such as MARS or CAP.")
+                }
+                Section {
                     NavigationLink("Pairing and encryption") { EncryptionSettingsView() }
                 }
                 Section {
@@ -34,6 +44,15 @@ struct SettingsView: View {
                          ? "Choose a kv4p HT firmware .bin from Files. It's sent over the paired link and checked by the radio before it switches."
                          : "Firmware can only be sent from a paired phone. Pair this phone with the radio first (Pairing and encryption).")
                 }
+            }
+            .alert("Transmit outside the ham bands?", isPresented: $confirmExtendedTx) {
+                Button("Cancel", role: .cancel) {}
+                Button("Turn on") { radio.extendedTxRange = true }
+            } message: {
+                Text("kv4p HT and its radio module are not certified for commercial (FCC Part 90), GMRS or FRS "
+                     + "(Part 95) use, so transmitting outside the amateur bands is not allowed in the US and most "
+                     + "other countries unless you hold a specific authorization, such as MARS or CAP. You are "
+                     + "responsible for every transmission.")
             }
             .fileImporter(isPresented: $choosingFirmware, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result { radio.updateFirmware(from: url) }

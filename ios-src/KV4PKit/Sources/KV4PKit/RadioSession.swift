@@ -60,6 +60,17 @@ public final class RadioSession {
     public private(set) var desired = HostDesiredState()
     public private(set) var lastDeviceState: DeviceState?
     public var bandPlan = BandPlan() { didSet { updateTxAllowed() } }
+    /// Allow transmitting anywhere in the radio module's range instead of only the
+    /// ham bands in `bandPlan` (for MARS/CAP and similar authorizations). Off by default.
+    public var extendedTxRange = false { didSet { updateTxAllowed() } }
+
+    /// Whether this session may transmit on `mhz`.
+    public func allowsTx(_ mhz: Float) -> Bool {
+        if extendedTxRange, let fw = hello?.firmware, fw.maxFreq > fw.minFreq {
+            return mhz >= fw.minFreq && mhz <= fw.maxFreq
+        }
+        return bandPlan.allowsTx(mhz)
+    }
 
     private let send: ([UInt8]) -> Void
     private let onEvent: (Event) -> Void
@@ -643,7 +654,7 @@ public final class RadioSession {
               pendingPackets.count < RadioSession.maxPendingPackets else { return false }
         let wire: [UInt8]
         if let frequency {
-            guard bandPlan.allowsTx(frequency) else { return false }
+            guard allowsTx(frequency) else { return false }
             var w = ByteWriter()
             w.float(frequency)
             w.uint8(desired.bandwidth.rawValue)
@@ -677,7 +688,7 @@ public final class RadioSession {
     }
 
     private func updateTxAllowed(forceSend: Bool = false, now: Double = 0) {
-        let allowed = desired.flags.contains(.radioConfigValid) && bandPlan.allowsTx(desired.freqTx)
+        let allowed = desired.flags.contains(.radioConfigValid) && allowsTx(desired.freqTx)
         if allowed != desired.flags.contains(.txAllowed) {
             if allowed { desired.flags.insert(.txAllowed) } else {
                 desired.flags.remove(.txAllowed)

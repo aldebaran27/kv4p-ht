@@ -41,4 +41,5 @@ Debug APK: `android-src/KV4PHT/app/build/outputs/apk/debug/app-debug.apk`.
 - Common problems: [FAQ.md](FAQ.md)
 - Optional pairing, so only your phone can control the radio: [PAIRING.md](PAIRING.md)
 - Optional on-air encryption of FreeDV voice and APRS messages, where your license allows it: [ON-AIR-ENCRYPTION.md](ON-AIR-ENCRYPTION.md)
+- Optional extended transmit range (the module's full 134–174 or 400–480 MHz), off by default, for operators authorized outside the ham bands such as MARS or CAP
 - Firmware updates over Bluetooth: [docs/ota-updates.md](docs/ota-updates.md)

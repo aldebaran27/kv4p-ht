@@ -942,7 +942,9 @@ public class MainActivity extends AppCompatActivity {
         if (max2m != null) radioAudioService.setMax2mTxFreq(Integer.parseInt(max2m));
         if (min70 != null) radioAudioService.setMin70cmTxFreq(Integer.parseInt(min70));
         if (max70 != null) radioAudioService.setMax70cmTxFreq(Integer.parseInt(max70));
-        radioAudioService.updateTxLimitsForBand();
+        // Calls updateTxLimitsForBand().
+        radioAudioService.setExtendedTxRange(Boolean.parseBoolean(
+            settings.getOrDefault(AppSetting.SETTING_EXTENDED_TX_RANGE, "false")));
     }
 
     /**
