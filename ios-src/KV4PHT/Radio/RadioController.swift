@@ -107,8 +107,11 @@ final class RadioController: ObservableObject {
     /// True while a radio that can't be used without pairing is waiting for the user.
     private var pairingRequired = false
 
-    init(aprs: AprsStore) {
+    private let keys: KeyStore
+
+    init(aprs: AprsStore, keys: KeyStore) {
         self.aprs = aprs
+        self.keys = keys
         ble.onStateChange = { [weak self] state in self?.bleStateChanged(state) }
         ble.onDiscovered = { [weak self] radios in self?.nearbyRadios = radios }
         ble.onBytes = { [weak self] bytes in
@@ -119,6 +122,10 @@ final class RadioController: ObservableObject {
             guard let self else { return }
             self.session.sendTxAudio(block, now: self.now)
         }
+        // FreeDV voice is encrypted only while on-air encryption is turned on.
+        keys.$airEncryptionEnabled.combineLatest(keys.$airKeys)
+            .sink { [weak self] on, airKeys in self?.session.airKeys = on ? airKeys : nil }
+            .store(in: &cancellables)
         audio.onRouteChange = { [weak self] route in self?.audioRoute = route }
         headsetButton.setEnabled(headsetButtonPtt)
         aprs.sendFrame = { [weak self] frame, frequency in

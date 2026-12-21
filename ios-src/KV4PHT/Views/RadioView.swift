@@ -4,6 +4,7 @@ import SwiftUI
 struct RadioView: View {
     @EnvironmentObject var radio: RadioController
     @EnvironmentObject var store: MemoryStore
+    @EnvironmentObject var keys: KeyStore
     @State private var freqText = ""
     @State private var offset: Float = 0
     @State private var showSettings = false
@@ -97,6 +98,10 @@ struct RadioView: View {
                 .font(.footnote).foregroundStyle(.secondary)
             if radio.linkPaired {
                 Label("Paired", systemImage: "lock.fill").font(.footnote).foregroundStyle(.green)
+            }
+            if keys.airEncryptionEnabled {
+                Label("On-air encryption on (digital modes)", systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(.orange)
             }
             if !radio.txAllowed {
                 Label("Receive only on this frequency", systemImage: "nosign")

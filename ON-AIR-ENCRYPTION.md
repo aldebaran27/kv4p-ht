@@ -1,6 +1,6 @@
 # On-air encryption (FreeDV voice and APRS messages)
 
-This is separate from [pairing](PAIRING.md), which only protects the link between your phone and the radio and changes nothing on air. On-air encryption changes what the radio transmits. It is off by default.
+This is separate from [pairing](PAIRING.md), which controls which phones can use the radio and changes nothing on air. On-air encryption changes what the radio transmits. It is off by default.
 
 > **Warning.** FCC rules (47 CFR 97.113(a)(4) for amateur radio, and Part 95 for GMRS) prohibit messages encoded to obscure their meaning, and most other countries have similar rules. Only use this where your license explicitly allows encryption. You are responsible for complying with the rules that apply to you.
 
@@ -23,4 +23,4 @@ How it works, briefly:
 
 ## For developers
 
-Android only; the firmware is not involved. `com.vagell.kv4pht.crypto.AirCrypto` (keys and APRS messages), `FreeDvCipher` (voice) and `AirMessageText` (display). Reference implementation and test vectors: [tools/crypto_vectors.py](tools/crypto_vectors.py).
+Done in the apps; the firmware is not involved. Android: `com.vagell.kv4pht.crypto.AirCrypto` (keys and APRS messages), `FreeDvCipher` (voice) and `AirMessageText` (display). iPhone: `AirKeys` and `FreeDvCipher` in `ios-src/KV4PKit/Sources/KV4PKit/AirCrypto.swift` (Settings › On-air encryption). Reference implementation and test vectors: [tools/crypto_vectors.py](tools/crypto_vectors.py).
