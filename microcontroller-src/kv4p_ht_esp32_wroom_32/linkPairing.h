@@ -17,22 +17,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #pragma once
 
+#include "pairingLed.h"
+
 // Bluetooth pairing: sets the link key without USB. Included by linkSession.h.
 //
 // The radio only pairs inside a window that needs someone physically present:
 // the first 2 minutes after power-on, or 2 minutes after a button is held for
 // 5 seconds while no phone is connected. P-256 ECDH keeps the key from anyone
 // listening; a commitment stops a man-in-the-middle from choosing keys that
-// make the check below pass; the radio's LED shows four colours that the phone
-// also shows, and the user confirms they match. On boards with a button, the
-// user also presses it, so the radio itself only accepts a pairing a person
-// approved. A successful pairing replaces any existing key and closes the window.
+// make the check below pass; the radio shows a four-step code (colours on the
+// RGB LED, and 1-6 blinks per step on the built-in LED, see pairingLed.h) that
+// the phone also shows, and the user confirms they match. Once the radio has
+// seen its button pressed, the user also presses it, so the radio itself only
+// accepts a pairing a person approved. A successful pairing replaces any
+// existing key and closes the window.
 //
 //   host   -> COMMAND_HOST_PAIR  COMMIT  commit[32] = SHA-256("kv4p pair commit v1" || hostPub)
 //   device -> COMMAND_PAIR       KEY     status, devicePub[65]
 //   host   -> COMMAND_HOST_PAIR  REVEAL  hostPub[65]
-//   device -> COMMAND_PAIR       SHOWING status, needsButton     (LED shows the colours)
-//   host   -> COMMAND_HOST_PAIR  CONFIRM mac[16]                (user said the colours match)
+//   device -> COMMAND_PAIR       SHOWING status, needsButton     (LEDs show the code)
+//   host   -> COMMAND_HOST_PAIR  CONFIRM mac[16]                (user said the code matches)
 //   device -> COMMAND_PAIR       RESULT  status                 (OK: key saved)
 //   host   -> COMMAND_HOST_PAIR  CANCEL
 //
@@ -61,6 +65,7 @@ static constexpr uint32_t PAIR_BUTTON_HOLD_MS = 5000;
 static constexpr uint32_t PAIR_STAGE_TIMEOUT_MS = 90000;
 static constexpr uint32_t PAIR_WINDOW_FLASH_MS = 1500;
 
+
 enum PairStage : uint8_t { PAIR_IDLE, PAIR_COMMITTED, PAIR_SHOWING };
 
 struct PairingState {
@@ -81,8 +86,12 @@ PairingState pairing = {nullptr, PAIR_IDLE, 0, {0}, {0}, {0}, {{0}, {0}, {0}}, f
 uint32_t pairWindowUntilMs = PAIR_WINDOW_MS;  // open at power-on
 uint32_t pairButtonDownSinceMs = 0;
 bool pairButtonWasDown = false;
-// Set from the board config in setup(); boards with a button need a press to confirm.
+// Every board config lists the optional button pins, so a configured pin doesn't
+// mean a button is fitted. Instead the radio remembers once it has seen a real
+// press; from then on pairing needs a press to confirm. Loaded in setup().
 bool linkPairingBoardHasButton = false;
+// Called once, the first time a press is seen, to remember it across restarts.
+void (*linkPairingRememberButton)() = nullptr;
 
 // Read by led.h: the colour sequence while pairing, and a white flash when the
 // button opens the window.
@@ -228,6 +237,11 @@ inline void linkPairingSessionClosed(ProtocolSession &session) {
 // Call every loop with the debounced button state and whether any phone is connected.
 inline void linkPairingLoop(bool buttonDown, bool anyHostConnected) {
   uint32_t now = millis();
+  if (buttonDown && !linkPairingBoardHasButton) {
+    // A pin with nothing attached is pulled up and never reads as pressed.
+    linkPairingBoardHasButton = true;
+    if (linkPairingRememberButton != nullptr) linkPairingRememberButton();
+  }
   if (pairing.stage == PAIR_SHOWING && buttonDown) {
     pairing.buttonPressed = true;
   }

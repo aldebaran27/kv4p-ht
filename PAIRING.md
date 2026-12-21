@@ -19,12 +19,12 @@ You can pair over Bluetooth (no cable needed) or over USB.
 Do this somewhere private, such as at home.
 
 1. Flash firmware that includes pairing (once, by USB).
-2. Power the radio on. It accepts pairing for 2 minutes after power-on. To reopen the window later, hold the radio's button for 5 seconds while no phone is connected; the LED flashes white.
+2. Power the radio on. It accepts pairing for 2 minutes after power-on. On boards with a button, you can also reopen the window later by holding the button for 5 seconds while no phone is connected; the blue LED blinks fast (and the colour LED, if fitted, flashes white).
 3. Connect the phone over Bluetooth and, in **Settings → Radio pairing**, tap **Pair over Bluetooth**.
-4. The phone shows four colours, and the radio's LED blinks four colours. If they match, tap **They match**. On boards with a button, also press the radio's button.
+4. The radio shows a four-step code and repeats it. In each step its blue LED blinks 1 to 6 times, and its colour LED, if the board has one, shows a colour. The phone shows the same four steps as numbered colours. If they match, tap **It matches**. If the radio has a button and you've used it before, also press the button.
 5. The key is saved on both sides, and the link is now authenticated.
 
-If the colours don't match, tap **They don't match**, power-cycle the radio and try again. A mismatch means another device was in the middle. Protocol details: [docs/link-pairing.md](docs/link-pairing.md).
+If the code doesn't match, tap **It doesn't match**, power-cycle the radio and try again. A mismatch means another device was in the middle. Protocol details: [docs/link-pairing.md](docs/link-pairing.md).
 
 ### Over USB
 
@@ -40,6 +40,7 @@ To unpair, turn **Pair with radio** off while the radio is connected by USB or f
 ## Limits
 
 * One phone per radio. Pairing a second phone replaces the first phone's key.
+* The v1.x boards have no buttons or colour LED, so the code is read from the blue LED on the ESP32 board, and the pairing window opens only at power-on. Nothing is asked of a button until the radio has seen one pressed, so boards without one work. After that, a press is needed to confirm every pairing.
 * The key is kept in the radio's flash in readable form; anyone with the board in hand can extract it.
 * On the phone, keys are encrypted with a hardware-backed Android Keystore key and are not included in backups. After a phone reset or restore, pair again.
 

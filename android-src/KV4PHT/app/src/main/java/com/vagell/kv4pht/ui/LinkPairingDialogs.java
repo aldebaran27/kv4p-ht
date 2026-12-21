@@ -102,7 +102,13 @@ final class LinkPairingDialogs {
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             cell.setPadding(dp(6), 0, dp(6), 0);
+            // The number is how many times the radio's built-in LED blinks for this step.
             TextView swatch = new TextView(activity);
+            swatch.setText(String.valueOf(c + 1));
+            swatch.setGravity(Gravity.CENTER);
+            swatch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+            swatch.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            swatch.setTextColor(LinkPairing.isLightColour(c) ? 0xFF000000 : 0xFFFFFFFF);
             GradientDrawable shape = new GradientDrawable();
             shape.setShape(GradientDrawable.OVAL);
             shape.setColor(LinkPairing.COLOUR_ARGB[c]);
@@ -115,7 +121,8 @@ final class LinkPairingDialogs {
             label.setGravity(Gravity.CENTER);
             cell.addView(label);
             row.addView(cell);
-            spoken.append(names[c]).append(", ");
+            spoken.append(activity.getResources().getQuantityString(
+                R.plurals.link_pairing_step_spoken, c + 1, names[c], c + 1)).append("; ");
         }
         row.setContentDescription(spoken.toString());
         content.addView(row);

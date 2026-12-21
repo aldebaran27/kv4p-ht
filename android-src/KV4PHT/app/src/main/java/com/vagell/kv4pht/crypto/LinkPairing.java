@@ -72,10 +72,19 @@ public final class LinkPairing {
     public static final int STATUS_STORAGE_ERROR = 6;
     public static final int STATUS_TIMEOUT = 7;
 
-    /** Display colours for the four-colour check, in protocol order. */
+    /**
+     * Display colours for the four-step check, in protocol order. The radio shows
+     * colour {@code c} on its RGB LED (if fitted) and blinks its built-in LED
+     * {@code c + 1} times.
+     */
     public static final int[] COLOUR_ARGB = {
         0xFFE53935, 0xFF43A047, 0xFF1E88E5, 0xFFFDD835, 0xFF8E24AA, 0xFFFAFAFA,
     };
+
+    /** Whether text on this colour should be dark (yellow and white). */
+    public static boolean isLightColour(int colour) {
+        return colour == 3 || colour == 5;
+    }
 
     private LinkPairing() {
     }
@@ -176,7 +185,7 @@ public final class LinkPairing {
         return keys;
     }
 
-    /** The four colours (0..5) both the radio's LED and the phone show. */
+    /** The four steps (colours 0..5, shown as 1..6 blinks) both the radio and the phone show. */
     public static int[] colours(Keys keys) {
         byte[] mac = LinkCrypto.hmacSha256(keys.sasKey, "kv4p pair sas v1".getBytes(StandardCharsets.US_ASCII));
         int n = (((mac[0] & 0xFF) << 8) | (mac[1] & 0xFF)) % 1296;

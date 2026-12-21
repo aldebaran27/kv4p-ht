@@ -403,7 +403,19 @@ void setup() {
   boardSetup();
   loadPersistedRadioState();
   linkKeyStoreLoad();
-  linkPairingBoardHasButton = hw.features.hasPhysPTT;
+  {
+    // Pairing asks for a button press only once a press has actually been seen.
+    Preferences pairPrefs;
+    pairPrefs.begin("kv4p-pair", true);
+    linkPairingBoardHasButton = hw.features.hasPhysPTT && pairPrefs.getBool("button", false);
+    pairPrefs.end();
+    linkPairingRememberButton = []() {
+      Preferences p;
+      p.begin("kv4p-pair", false);
+      p.putBool("button", true);
+      p.end();
+    };
+  }
   otaTransmitting = []() { return mode == MODE_TX; };
   protocolSessionHelloSender = &sendSessionHello;
   // Communication with Android via USB cable

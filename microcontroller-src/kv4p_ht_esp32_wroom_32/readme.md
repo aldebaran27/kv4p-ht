@@ -11,7 +11,7 @@ The KV4P-HT protocol defines the communication interface between the microcontro
 * Added optional AES-256-GCM link encryption per session (USB, Bluetooth Classic and BLE). See [Link Encryption](#link-encryption). New commands `COMMAND_HOST_LINK_HELLO` / `COMMAND_LINK_HELLO` (`0x10`), `COMMAND_HOST_ENCRYPTED` / `COMMAND_ENCRYPTED` (`0x11`) and `COMMAND_HOST_SET_LINK_KEY` / `COMMAND_LINK_KEY_STATUS` (`0x12`). These reuse the IDs freed by the removal of `COMMAND_DEVICE_IDENTITY` and `FEATURE_HAS_DEVICE_IDENTITY` in this firmware version.
 * HELLO features: `FEATURE_HAS_LINK_CRYPTO` (`1 << 4`) and `FEATURE_LINK_KEY_SET` (`1 << 7`). Hosts that ignore them keep working unencrypted unless the radio is set to require encryption on Bluetooth.
 * New `DeviceState.lastError` value `DEVICE_STATE_ERROR_LINK_ENCRYPTION_REQUIRED` (`3`), sent only in a redacted HELLO.
-* Added Bluetooth pairing of the link key (`COMMAND_HOST_PAIR` / `COMMAND_PAIR`, `0x13`): P-256 key exchange inside a 2-minute window after power-on or a 5-second button hold, confirmed by comparing four LED colours. See [docs/link-pairing.md](../../docs/link-pairing.md).
+* Added Bluetooth pairing of the link key (`COMMAND_HOST_PAIR` / `COMMAND_PAIR`, `0x13`): P-256 key exchange inside a 2-minute window after power-on or a 5-second button hold, confirmed by comparing a four-step code shown as colours on the RGB LED and as 1-6 blinks on the built-in LED (so boards without an RGB LED can pair too). See [docs/link-pairing.md](../../docs/link-pairing.md).
 * Added firmware updates over the link (`COMMAND_HOST_OTA` / `COMMAND_OTA`, `0x14`), for encrypted sessions and USB only, with SHA-256 check and automatic rollback. See [docs/ota-updates.md](../../docs/ota-updates.md).
 
 ### v2.1.0.1 (FW: 19)

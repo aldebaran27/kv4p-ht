@@ -190,6 +190,9 @@ static Host handshake(PipeStream &s, KissParser &p) {
   return host;
 }
 
+static int rememberButtonCalls = 0;
+static void countRememberButton() { rememberButtonCalls++; }
+
 void setUp() {
   usb.in.clear(); usb.pos = 0; usb.out.clear();
   bt.in.clear(); bt.pos = 0; bt.out.clear();
@@ -211,11 +214,46 @@ void setUp() {
   pairWindowUntilMs = PAIR_WINDOW_MS;
   pairButtonWasDown = false;
   linkPairingBoardHasButton = false;
+  linkPairingRememberButton = &countRememberButton;
+  rememberButtonCalls = 0;
   ledPairingFlashUntilMs = 0;
   linkPairingReset();
 }
 
 void tearDown() {}
+
+static void test_pairing_led_blinks_count_each_colour() {
+  // Colours from the reference vectors: purple, purple, purple, blue -> 5, 5, 5, 3 blinks.
+  const uint8_t colours[4] = {4, 4, 4, 2};
+  int blinks[4] = {0, 0, 0, 0};
+  int step = 0;
+  bool wasOn = false, inStep = false;
+  uint32_t cycle = PAIR_CYCLE_PAUSE_MS + 3 * PAIR_STEP_GAP_MS
+      + 3 * pairingStepMs(4) + pairingStepMs(2);
+  for (uint32_t t = 0; t < cycle; t += 50) {
+    PairingLedFrame f = pairingLedFrame(colours, t);
+    if (f.colour >= 0) {
+      if (!inStep) inStep = true;
+      TEST_ASSERT_EQUAL_INT8(colours[step], f.colour);  // colour held for the whole step
+      if (f.builtinOn && !wasOn) blinks[step]++;
+    } else if (inStep) {
+      inStep = false;
+      step++;
+    }
+    wasOn = f.builtinOn;
+  }
+  TEST_ASSERT_EQUAL_INT(4, step);
+  TEST_ASSERT_EQUAL_INT(5, blinks[0]);
+  TEST_ASSERT_EQUAL_INT(5, blinks[1]);
+  TEST_ASSERT_EQUAL_INT(5, blinks[2]);
+  TEST_ASSERT_EQUAL_INT(3, blinks[3]);
+  // The pattern repeats.
+  TEST_ASSERT_EQUAL_INT8(4, pairingLedFrame(colours, cycle).colour);
+  TEST_ASSERT_TRUE(pairingLedFrame(colours, cycle).builtinOn);
+  // Red is one blink, white six.
+  TEST_ASSERT_EQUAL_UINT32(PAIR_BLINK_ON_MS, pairingStepMs(0));
+  TEST_ASSERT_EQUAL_UINT32(6 * (PAIR_BLINK_ON_MS + PAIR_BLINK_OFF_MS) - PAIR_BLINK_OFF_MS, pairingStepMs(5));
+}
 
 static Bytes hexBytes(const char *hex) {
   Bytes out;
@@ -442,6 +480,31 @@ static void test_board_with_button_needs_a_press() {
   TEST_ASSERT_EQUAL_UINT8_ARRAY(phone.keys.linkKey, linkKeyConfig.key, KEY_LEN);
 }
 
+static void test_button_is_only_required_after_one_has_been_seen() {
+  // A board that has never seen a press (no button fitted) pairs without one.
+  Phone phone;
+  Bytes showing = startPairing(phone);
+  TEST_ASSERT_EQUAL_UINT8(0, showing[2]);
+  linkPairingLoop(false, true);
+  TEST_ASSERT_FALSE(linkPairingBoardHasButton);
+  TEST_ASSERT_EQUAL_INT(0, rememberButtonCalls);
+  linkPairingReset();
+  // The first real press (here as PTT while a phone is connected) is remembered once.
+  linkPairingLoop(true, true);
+  linkPairingLoop(true, true);
+  linkPairingLoop(false, true);
+  linkPairingLoop(true, true);
+  TEST_ASSERT_TRUE(linkPairingBoardHasButton);
+  TEST_ASSERT_EQUAL_INT(1, rememberButtonCalls);
+  linkPairingLoop(false, true);
+  // From then on pairing asks for a press.
+  Phone second;
+  showing = startPairing(second);
+  TEST_ASSERT_EQUAL_UINT8(1, showing[2]);
+  hostSend(bt, btParser, second.confirmFrame());
+  TEST_ASSERT_EQUAL_UINT8(PAIR_STATUS_BUTTON_REQUIRED, pairReplies(bt)[0][1]);
+}
+
 static void test_storage_failure_reports_and_keeps_old_key() {
   Phone phone;
   startPairing(phone);
@@ -482,6 +545,8 @@ static void test_second_session_is_busy_while_pairing() {
 static int runLinkPairingTests() {
   UNITY_BEGIN();
   RUN_TEST(test_pairing_vectors);
+  RUN_TEST(test_pairing_led_blinks_count_each_colour);
+  RUN_TEST(test_button_is_only_required_after_one_has_been_seen);
   RUN_TEST(test_invalid_peer_point_is_refused);
   RUN_TEST(test_pairing_sets_key_and_link_handshake_works);
   RUN_TEST(test_pairing_replaces_existing_key_and_keeps_require_flag);

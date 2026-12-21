@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <Arduino.h>
 #include "globals.h"
+#include "pairingLed.h"
 
 #define NUM_PIXELS 1
 
@@ -42,10 +43,8 @@ extern uint32_t ledPairingFlashUntilMs;
 const RGBColor PAIRING_COLOURS[6] = {
   {96, 0, 0}, {0, 96, 0}, {0, 0, 96}, {96, 64, 0}, {64, 0, 96}, {64, 64, 64},
 };
-const uint32_t PAIRING_COLOUR_MS = 700;
-const uint32_t PAIRING_GAP_MS = 200;
-const uint32_t PAIRING_PAUSE_MS = 1600;
 const RGBColor COLOR_PAIRING_WINDOW = {64, 64, 64};
+const uint32_t PAIRING_WINDOW_BLINK_MS = 100;
 
 RGBColor ledPulseColor = COLOR_BLACK;
 uint32_t ledPulseUntil = 0;
@@ -59,20 +58,18 @@ void neopixelColor(const RGBColor &c, uint8_t bright = 255) {
 }
 
 // Shows the four colours with short gaps, then a longer pause, repeating.
+// Drives both the RGB LED (if fitted) and the built-in LED while pairing.
 bool showPairingLED(uint32_t now) {
   if ((int32_t)(ledPairingFlashUntilMs - now) > 0) {
+    // Pairing window just opened: white on the RGB LED, fast blinking built-in LED.
     neopixelColor(COLOR_PAIRING_WINDOW);
+    digitalWrite(hw.pins.pinLed, (now / PAIRING_WINDOW_BLINK_MS) % 2 ? HIGH : LOW);
     return true;
   }
   if (!ledPairingActive) return false;
-  const uint32_t slot = PAIRING_COLOUR_MS + PAIRING_GAP_MS;
-  uint32_t t = (now - ledPairingStartedMs) % (4 * slot + PAIRING_PAUSE_MS);
-  uint32_t index = t / slot;
-  if (index < 4 && t % slot < PAIRING_COLOUR_MS) {
-    neopixelColor(PAIRING_COLOURS[ledPairingColours[index] % 6]);
-  } else {
-    neopixelColor(COLOR_BLACK);
-  }
+  PairingLedFrame f = pairingLedFrame(ledPairingColours, now - ledPairingStartedMs);
+  neopixelColor(f.colour >= 0 ? PAIRING_COLOURS[f.colour] : COLOR_BLACK);
+  digitalWrite(hw.pins.pinLed, f.builtinOn ? HIGH : LOW);
   return true;
 }
 
@@ -111,7 +108,6 @@ void inline showLEDs() {
   if (now >= next_time) {
     next_time = now + update_every;
     if (showPairingLED(now)) {
-      digitalWrite(hw.pins.pinLed, LOW);
       return;
     }
     if ((int32_t)(ledPulseUntil - now) > 0) {
