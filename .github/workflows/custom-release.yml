@@ -183,6 +183,14 @@ jobs:
           path: ~/.gradle/caches
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle') }}
           restore-keys: ${{ runner.os }}-gradle
+      - name: Cache Robolectric's Android libraries
+        # Robolectric downloads these from Maven during the tests; caching them avoids
+        # failures when that download is refused or times out.
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('**/*.gradle') }}
+          restore-keys: ${{ runner.os }}-robolectric
       - name: Bundle the custom firmware with the app
         working-directory: android-src/KV4PHT
         run: |
@@ -190,7 +198,16 @@ jobs:
           install -m 0644 ../../.custom-firmware/firmware.bin "app/src/main/res/raw/firmware_v${ver}.bin"
       - name: Unit tests
         working-directory: android-src/KV4PHT
-        run: chmod +x ./gradlew && ./gradlew testDebugUnitTest --stacktrace
+        # Robolectric downloads Android libraries from Maven during the tests, and
+        # Maven sometimes refuses GitHub's runners; try again before giving up.
+        run: |
+          chmod +x ./gradlew
+          for attempt in 1 2 3; do
+            ./gradlew testDebugUnitTest --stacktrace && exit 0
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::Unit tests failed (attempt $attempt); retrying in 60 s"
+            sleep 60
+          done
       - name: Build APK
         working-directory: android-src/KV4PHT
         env:
