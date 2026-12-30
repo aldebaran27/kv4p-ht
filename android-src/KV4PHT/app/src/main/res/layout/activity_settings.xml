@@ -559,7 +559,15 @@
                     android:id="@+id/pairButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="40dp"
                     android:layout_marginTop="4dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="8dp"
+                    android:textSize="16dp"
+                    android:textFontWeight="500"
+                    android:textColor="@color/primary"
+                    android:textAllCaps="true"
                     android:text="@string/pairing_button"
                     android:visibility="gone"/>
 
@@ -589,7 +597,15 @@
                     android:id="@+id/pairAnotherButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="40dp"
                     android:layout_marginTop="4dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="8dp"
+                    android:textSize="16dp"
+                    android:textFontWeight="500"
+                    android:textColor="@color/primary"
+                    android:textAllCaps="true"
                     android:text="@string/pair_another_button"
                     android:visibility="gone"/>
 
@@ -597,7 +613,15 @@
                     android:id="@+id/forgetPhonesButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="40dp"
                     android:layout_marginTop="4dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="8dp"
+                    android:textSize="16dp"
+                    android:textFontWeight="500"
+                    android:textColor="@color/primary"
+                    android:textAllCaps="true"
                     android:text="@string/forget_phones_button"
                     android:visibility="gone"/>
 
@@ -605,7 +629,15 @@
                     android:id="@+id/firmwareOtaButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="40dp"
                     android:layout_marginTop="4dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="8dp"
+                    android:textSize="16dp"
+                    android:textFontWeight="500"
+                    android:textColor="@color/primary"
+                    android:textAllCaps="true"
                     android:text="@string/firmware_ota_button"
                     android:visibility="gone"/>
 

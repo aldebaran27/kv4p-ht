@@ -16,7 +16,7 @@ Nothing changes on the air. The radio transmits exactly what it would without pa
 2. **Get the code.** The radio has no screen, so it shows its random 6-digit code in two ways:
    * **On USB (every board):** plug the radio into a computer and open a serial terminal at 115200 baud, for example `python3 -m serial.tools.miniterm /dev/ttyUSB0 115200`. While pairing is open, the radio prints `Bluetooth pairing code: 123456` every 10 seconds. Keep it plugged in while you pair; Bluetooth stays on as long as nothing sends data to the radio over USB.
    * **On the blue LED, if the ESP32 board has one** (many v1.x boards only have a red power LED, which the firmware can't control): count the blinks for each digit; 10 blinks means 0. There's a short pause between digits and a long pause before the code repeats. Boards with an RGB LED blink it too.
-3. **Pair.** Connect to the radio in the app, then go to **Settings → Radio pairing → Pair this phone** (or tap **Pair** when the app offers it). When your phone asks for the Bluetooth pairing code, type the 6 digits. (The **Pair** button on the *Connect radio* screen only adds the radio to the app's list; it doesn't do this pairing.)
+3. **Pair.** In the app's **Connect radio** screen, tap **Pair** next to the radio. Once it connects, your phone asks for the Bluetooth pairing code: type the 6 digits. For a radio that's already in the list, use **Settings → Radio pairing → Pair this phone** instead.
 
 Every time pairing opens, the radio picks a new code. After 3 wrong codes, or once a phone has paired, it stops accepting new phones until it's turned off and on again.
 

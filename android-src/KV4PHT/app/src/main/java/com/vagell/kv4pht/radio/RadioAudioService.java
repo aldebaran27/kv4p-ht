@@ -356,6 +356,10 @@ public class RadioAudioService extends Service {
         default void pairingRequired() {}
         /** The user asked (in Settings) to pair; show the instructions. */
         default void pairingOffered() {}
+        /** Pair on the Connect radio screen: the passkey pairing started (Android asks for the code). */
+        default void pairingStarted() {}
+        /** Pair on the Connect radio screen: the radio is connected, but isn't accepting pairings right now. */
+        default void pairingWindowClosed() {}
         default void pairingFinished(boolean paired) {}
         default void radioSecurityChanged(RadioSecurity.Status status) {}
         default void firmwareOtaProgress(int percent) {}
@@ -1879,6 +1883,8 @@ public class RadioAudioService extends Service {
             return;
         }
         handler.post(() -> {
+            // "Pair" also pairs Bluetooth with the radio's passkey, once connected (see autoPairIfAsked).
+            pairOnConnectId = address;
             String name = bleScanner != null ? bleScanner.getDisplayName(address) : address;
             pairedRadios = Collections.unmodifiableList(
                     withPairedRadio(pairedRadios, address, name));
@@ -1989,6 +1995,7 @@ public class RadioAudioService extends Service {
         }
         radioSupportsPairing = false;
         radioSecurity = null;
+        autoPairAwaitingStatus = false;
         if (pairingAwaitingRadio) {
             pairingAwaitingRadio = false;
             handler.removeCallbacks(pairingReplyTimeout);
@@ -2727,6 +2734,10 @@ public class RadioAudioService extends Service {
                 transport.requestSecureLink(ok -> {
                     if (!ok) callbacks.pairingRequired();
                 });
+            } else if (transport != null && pairOnConnectId != null
+                    && pairOnConnectId.equals(transport.getDeviceId())) {
+                autoPairIfAsked(transport);
+                sendSecurity(RadioSecurity.get());
             } else {
                 callbacks.pairingRequired();
             }
@@ -2772,15 +2783,33 @@ public class RadioAudioService extends Service {
 
     private void onConnectedForPairing() {
         if (!radioSupportsPairing) {
+            pairOnConnectId = null;
             return;
         }
         RadioTransport transport = activeTransport.get();
         if (transport != null && transport.supportsPairing() && transport.isPairedWithPhone()) {
             // Already paired: encrypt this link with the bond (no prompt), so it's trusted.
+            pairOnConnectId = null;
             transport.requestSecureLink(ok -> sendSecurity(RadioSecurity.get()));
         } else {
+            autoPairIfAsked(transport);
             sendSecurity(RadioSecurity.get());
         }
+    }
+
+    /**
+     * After "Pair" on the Connect radio screen, the passkey pairing follows on its own:
+     * the next security status says whether the radio is accepting pairings, and if it
+     * is, Android asks for the code (see handleSecurityReply).
+     */
+    private String pairOnConnectId;
+    private boolean autoPairAwaitingStatus = false;
+
+    private void autoPairIfAsked(RadioTransport transport) {
+        String wanted = pairOnConnectId;
+        pairOnConnectId = null;
+        autoPairAwaitingStatus = wanted != null && transport != null && transport.supportsPairing()
+                && wanted.equals(transport.getDeviceId());
     }
 
     /**
@@ -2856,6 +2885,17 @@ public class RadioAudioService extends Service {
             pairingAwaitingRadio = false;
             handler.removeCallbacks(pairingReplyTimeout);
             callbacks.pairingFinished(reply.getState().isTrusted());
+        } else if (autoPairAwaitingStatus && reply.getState() != null) {
+            autoPairAwaitingStatus = false;
+            if (reply.getState().isTrusted()) {
+                return;
+            }
+            if (reply.getState().isWindowOpen()) {
+                callbacks.pairingStarted();
+                pairWithRadio();
+            } else {
+                callbacks.pairingWindowClosed();
+            }
         }
     }
 

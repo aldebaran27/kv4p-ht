@@ -66,6 +66,12 @@ final class PairingDialogs {
         show(R.string.pairing_title, activity.getString(paired ? R.string.pairing_done : R.string.pairing_failed));
     }
 
+    /** Pair on the Connect radio screen: connected, but the radio isn't accepting new phones now. */
+    void windowClosed() {
+        dismiss();
+        show(R.string.pairing_title, activity.getString(R.string.pairing_window_closed));
+    }
+
     /** The link became trusted some other way (for example, an existing bond): no need to ask. */
     void dismiss() {
         if (shown != null) {

@@ -573,6 +573,22 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
+                public void pairingStarted() {
+                    // Shown over the Connect radio screen too, unlike a dialog here.
+                    runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this,
+                        R.string.pairing_started, android.widget.Toast.LENGTH_LONG).show());
+                }
+
+                @Override
+                public void pairingWindowClosed() {
+                    runOnUiThread(() -> {
+                        android.widget.Toast.makeText(MainActivity.this,
+                            R.string.pairing_window_closed_short, android.widget.Toast.LENGTH_LONG).show();
+                        pairingDialogs.windowClosed();
+                    });
+                }
+
+                @Override
                 public void pairingFinished(boolean paired) {
                     runOnUiThread(() -> pairingDialogs.finished(paired));
                 }

@@ -283,6 +283,9 @@
     <string name="pairing_not_now">Not now</string>
     <string name="pairing_done">Paired. This phone can now control the radio and update its firmware.</string>
     <string name="pairing_failed">Pairing didn\'t work. Check that the radio was turned on less than 2 minutes ago and that you typed the code the radio printed on USB or blinked. After 3 wrong codes, turn the radio off and on for a new one. If your phone paired without asking for a code, remove the radio in your phone\'s Bluetooth settings, then try again.</string>
+    <string name="pairing_started">Pairing with the radio: type its 6-digit code when your phone asks.</string>
+    <string name="pairing_window_closed_short">Connected, but the radio isn\'t accepting new phones right now. See the app for how to pair.</string>
+    <string name="pairing_window_closed">The radio is connected, but it only accepts a new phone for 2 minutes after it\'s turned on, so this phone isn\'t paired yet.\n\nTo pair: turn the radio off and on, then go to Settings → Radio pairing → Pair this phone within 2 minutes.</string>
     <string name="pairing_unavailable">Pairing needs a Bluetooth LE connection to a radio with current firmware.</string>
     <string name="firmware_ota_button">Update firmware over Bluetooth</string>
     <string name="firmware_ota_title">Update radio firmware</string>
