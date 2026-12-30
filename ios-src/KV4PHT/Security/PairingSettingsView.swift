@@ -56,7 +56,7 @@ struct PairingSettingsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("The radio is accepting a new phone for 2 minutes. On the other phone, pair using the code "
-                 + "the radio's light blinks.")
+                 + "the radio prints on USB or blinks on its blue LED.")
         }
     }
 }

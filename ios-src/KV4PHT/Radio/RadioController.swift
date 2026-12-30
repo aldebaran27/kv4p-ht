@@ -293,7 +293,7 @@ final class RadioController: ObservableObject {
 
     private var awaitingPairingConfirmation = false
     private static let pairingFailedMessage = "Pairing didn't work. Check that the radio was turned on less than "
-                    + "2 minutes ago and that you typed the code its light blinks. After 3 wrong codes, turn the "
+                    + "2 minutes ago and that you typed the code the radio printed on USB or blinked. After 3 wrong codes, turn the "
                     + "radio off and on for a new one. If this phone paired with the radio before, remove the radio "
                     + "under Settings › Bluetooth first."
 

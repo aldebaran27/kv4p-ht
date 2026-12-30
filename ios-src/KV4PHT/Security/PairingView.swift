@@ -38,10 +38,11 @@ struct PairingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Turn the radio off and on (or, if it has a button, hold it for 5 seconds with no phone "
                       + "connected). For the next 2 minutes it accepts a new phone.", systemImage: "1.circle")
-                Label("Watch the blue light on the radio's ESP32 board. It blinks a 6-digit code, one digit at a "
-                      + "time: count the blinks for each digit. 10 blinks means 0. A long pause comes before "
-                      + "the code repeats. No blue light? Plug the radio into a computer and open a serial "
-                      + "terminal at 115200 baud: it prints the code every 10 seconds.", systemImage: "2.circle")
+                Label("Get the radio's 6-digit code. On every board: plug the radio into a computer and open a "
+                      + "serial terminal at 115200 baud; it prints the code every 10 seconds (keep it plugged in "
+                      + "while you pair). If the ESP32 board has a blue LED (many v1.x boards only have a red "
+                      + "power LED), you can instead count its blinks for each digit: 10 blinks means 0, and a "
+                      + "long pause comes before the code repeats.", systemImage: "2.circle")
                 Label("Tap Pair, then type the 6 digits when your iPhone asks for the Bluetooth pairing code.",
                       systemImage: "3.circle")
             }
@@ -52,7 +53,7 @@ struct PairingView: View {
         case .working:
             HStack(spacing: 12) {
                 ProgressView()
-                Text("Waiting for the code… Type the 6 digits the radio's light blinks when your iPhone asks.")
+                Text("Waiting for the code… Type the radio's 6-digit code (printed on USB, or blinked on its blue LED) when your iPhone asks.")
             }
         case .done:
             Label("Paired. This phone can now control the radio and update its firmware.", systemImage: "lock.fill")
