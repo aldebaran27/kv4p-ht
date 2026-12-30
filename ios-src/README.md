@@ -36,6 +36,11 @@ radio that requires it; see `PAIRING.md`. The radio needs one USB
 flash to get firmware that supports pairing and Bluetooth updates. Not ported
 yet: repeater lookup, APRS digipeating, APRS-IS.
 
+## Install without building
+
+Install a custom release with AltStore or SideStore and your own Apple ID, no
+Mac or paid account needed: see [IPHONE-INSTALL.md](../IPHONE-INSTALL.md).
+
 ## Build and run
 
 You need a Mac with Xcode 15 or later, and an iPhone on iOS 17 or later.
@@ -48,7 +53,7 @@ open KV4PHT.xcodeproj
 ```
 
 In Xcode, select the **KV4PHT** target → *Signing & Capabilities*, choose your
-team, and change the bundle identifier from `com.example.kv4pht` to your own.
+team, and change the bundle identifier to your own.
 Plug in your iPhone and press Run. With a free Apple ID the app expires after
 7 days; a paid developer account is needed for TestFlight or the App Store.
 

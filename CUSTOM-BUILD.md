@@ -20,7 +20,7 @@ Once a day, the **Custom release** workflow:
 1. Finds the newest official release tag (for example `v2.1.0.1`). If there's already a `v2.1.0.1-custom` release, it stops.
 2. Replays the `custom` branch's changes onto that tag. Changes the official project has already merged unchanged are skipped automatically.
 3. Builds the firmware, Android APK and unsigned iPhone app, and runs all the tests.
-4. Publishes a release `v2.1.0.1-custom` with the APK, the firmware `.bin`, the unsigned `.ipa`, and a git bundle of the exact changes.
+4. Publishes a release `v2.1.0.1-custom` with the APK, the firmware `.bin`, the unsigned `.ipa`, a git bundle of the exact changes, and `altstore-source.json`, the AltStore / SideStore source that lets iPhone users install and update the app for free ([IPHONE-INSTALL.md](IPHONE-INSTALL.md)).
 
 It never pushes to any branch. You can also run it yourself from the **Actions** tab (**Custom release → Run workflow**), optionally naming a tag or forcing a rebuild.
 

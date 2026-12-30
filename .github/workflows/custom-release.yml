@@ -55,7 +55,10 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           FORCE: ${{ inputs.force }}
         run: |
-          tag="${INPUT_TAG:-$(git tag -l 'v*' --sort=-v:refname | head -n1)}"
+          # Official tags only: this fork's own "-custom" release tags also start with v.
+          official=$(git ls-remote --tags --refs "$UPSTREAM" 'v*' | sed 's#.*refs/tags/##' | grep -v -- '-custom$' | sort -V)
+          tag="${INPUT_TAG:-$(echo "$official" | tail -n1)}"
+          echo "$official" | grep -qx -- "$tag" || { echo "::error::$tag is not an official kv4p HT release tag"; exit 1; }
           git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "::error::No official tag $tag"; exit 1; }
           release="${tag}-custom"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -218,8 +221,16 @@ jobs:
         run: swift test
       - name: Build unsigned app for iPhone
         working-directory: ios-src
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ github.run_number }}
         run: |
           set -o pipefail
+          # Version from the official tag (v2.1.0.1 -> 2.1.0) and a build number that
+          # always goes up, so AltStore and SideStore offer each release as an update.
+          short=$(echo "${TAG#v}" | cut -d. -f1-3)
+          sed -i '' -e "s/CFBundleShortVersionString: .*/CFBundleShortVersionString: \"$short\"/" \
+            -e "s/CFBundleVersion: .*/CFBundleVersion: \"$BUILD\"/" project.yml
           brew install xcodegen
           xcodegen
           xcodebuild build -project KV4PHT.xcodeproj -scheme KV4PHT -configuration Release \
@@ -257,6 +268,9 @@ jobs:
           mv kv4p-ht-custom.apk "kv4p-ht-$RELEASE.apk"
           mv KV4PHT-custom-unsigned.ipa "KV4PHT-$RELEASE-unsigned.ipa"
           sha256sum "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle > SHA256SUMS
+          tar xzf source.tar.gz tools/altstore_source.py
+          python3 tools/altstore_source.py "KV4PHT-$RELEASE-unsigned.ipa" "$RELEASE" "$GH_REPO" altstore-source.json
+          source_url="https://github.com/$GH_REPO/releases/latest/download/altstore-source.json"
           {
             echo "Custom build of the official kv4p HT **$TAG** with these changes on top:"
             echo
@@ -266,7 +280,8 @@ jobs:
             echo
             echo "- \`kv4p-ht-$RELEASE.apk\`: Android app (installs alongside the official app as \"kv4p HT (custom)\"). It includes this firmware and can flash it over USB."
             echo "- \`firmware-$RELEASE.bin\`: radio firmware, for updates over Bluetooth from a paired phone."
-            echo "- \`KV4PHT-$RELEASE-unsigned.ipa\`: iPhone app, unsigned (needs re-signing with your own Apple developer account to install)."
+            echo "- \`KV4PHT-$RELEASE-unsigned.ipa\`: iPhone app. Install it free with AltStore or SideStore and your own Apple ID; see IPHONE-INSTALL.md."
+            echo "  AltStore / SideStore source, for automatic updates: $source_url"
             echo "- \`kv4p-ht-$TAG-custom.bundle\`: the exact source changes (\`git fetch <bundle> HEAD\` in a clone of the official repo)."
             echo
             echo "Not an official kv4p HT release."
@@ -274,12 +289,19 @@ jobs:
           # The tag points at the official release commit; the custom source is in the bundle.
           sha=$(git ls-remote "https://github.com/VanceVagell/kv4p-ht.git" "refs/tags/$TAG^{}" | cut -f1)
           [ -n "$sha" ] || sha=$(git ls-remote "https://github.com/VanceVagell/kv4p-ht.git" "refs/tags/$TAG" | cut -f1)
+          # Only a build of the newest official release becomes "latest", which is
+          # where the AltStore source URL points.
+          newest=$(git ls-remote --tags --refs "https://github.com/VanceVagell/kv4p-ht.git" 'v*' \
+            | sed 's#.*refs/tags/##' | sort -V | tail -n1)
+          latest=false
+          [ "$TAG" = "$newest" ] && latest=true
           if gh release view "$RELEASE" >/dev/null 2>&1; then
             gh release upload "$RELEASE" --clobber "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" \
-              "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle SHA256SUMS
-            gh release edit "$RELEASE" --notes-file notes.md
+              "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle SHA256SUMS altstore-source.json
+            gh release edit "$RELEASE" --notes-file notes.md --latest="$latest"
           else
             gh release create "$RELEASE" --title "kv4p HT $RELEASE" --notes-file notes.md --target "$sha" \
+              --latest="$latest" \
               "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" \
-              kv4p-ht-*-custom.bundle SHA256SUMS
+              kv4p-ht-*-custom.bundle SHA256SUMS altstore-source.json
           fi
