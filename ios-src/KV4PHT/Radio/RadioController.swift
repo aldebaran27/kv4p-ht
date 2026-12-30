@@ -207,6 +207,15 @@ final class RadioController: ObservableObject {
             aprs.receive(bytes)
         case .security(let state):
             security = state
+            if awaitingPairingConfirmation {
+                awaitingPairingConfirmation = false
+                if state.trusted {
+                    pairingRequired = false
+                    pairingScreen = .done
+                } else {
+                    pairingScreen = .failed(Self.pairingFailedMessage)
+                }
+            }
         case .firmwareProgress(let percent):
             firmwareScreen = .sending(percent)
         case .firmwareUpdated:
@@ -267,17 +276,26 @@ final class RadioController: ObservableObject {
         ble.requestSecureLink { [weak self] ok in
             guard let self else { return }
             if ok {
-                self.pairingRequired = false
-                self.pairingScreen = .done
+                // iOS secured the link, but only the radio knows whether that was a real
+                // pairing with its passkey: wait for its answer (see .security below).
+                self.awaitingPairingConfirmation = true
                 self.session.requestSecurityStatus()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    guard let self, self.awaitingPairingConfirmation else { return }
+                    self.awaitingPairingConfirmation = false
+                    self.pairingScreen = .failed(Self.pairingFailedMessage)
+                }
             } else {
-                self.pairingScreen = .failed("Pairing didn't work. Check that the radio was turned on less than "
-                    + "2 minutes ago and that you typed the code its light blinks. After 3 wrong codes, turn the "
-                    + "radio off and on for a new one. If this phone paired with the radio before, remove the radio "
-                    + "under Settings › Bluetooth first.")
+                self.pairingScreen = .failed(Self.pairingFailedMessage)
             }
         }
     }
+
+    private var awaitingPairingConfirmation = false
+    private static let pairingFailedMessage = "Pairing didn't work. Check that the radio was turned on less than "
+                    + "2 minutes ago and that you typed the code its light blinks. After 3 wrong codes, turn the "
+                    + "radio off and on for a new one. If this phone paired with the radio before, remove the radio "
+                    + "under Settings › Bluetooth first."
 
     /// Dismisses the sheet; a radio that needs pairing is disconnected if it didn't happen.
     func closePairing() {
