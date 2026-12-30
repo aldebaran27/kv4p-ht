@@ -1989,6 +1989,11 @@ public class RadioAudioService extends Service {
         }
         radioSupportsPairing = false;
         radioSecurity = null;
+        if (pairingAwaitingRadio) {
+            pairingAwaitingRadio = false;
+            handler.removeCallbacks(pairingReplyTimeout);
+            callbacks.pairingFinished(false);
+        }
         callbacks.radioSecurityChanged(null);
         waitingForHello = false;
         cancelHelloTimeout();
@@ -2790,12 +2795,27 @@ public class RadioAudioService extends Service {
             return;
         }
         transport.requestSecureLink(ok -> handler.post(() -> {
-            callbacks.pairingFinished(ok);
-            if (ok) {
-                sendSecurity(RadioSecurity.get());
+            if (!ok) {
+                callbacks.pairingFinished(false);
+                return;
             }
+            // The phone secured the link, but only the radio knows whether that was a
+            // real pairing with its passkey. Ask it, and report what it says.
+            pairingAwaitingRadio = true;
+            handler.removeCallbacks(pairingReplyTimeout);
+            handler.postDelayed(pairingReplyTimeout, PAIRING_REPLY_TIMEOUT_MS);
+            sendSecurity(RadioSecurity.get());
         }));
     }
+
+    private static final long PAIRING_REPLY_TIMEOUT_MS = 5000;
+    private boolean pairingAwaitingRadio = false;
+    private final Runnable pairingReplyTimeout = () -> {
+        if (pairingAwaitingRadio) {
+            pairingAwaitingRadio = false;
+            callbacks.pairingFinished(false);
+        }
+    };
 
     /** Shows the pairing instructions on the main screen (see callbacks.pairingOffered). */
     public void offerPairing() {
@@ -2832,6 +2852,11 @@ public class RadioAudioService extends Service {
         }
         radioSecurity = reply.getState();
         callbacks.radioSecurityChanged(reply.getState());
+        if (pairingAwaitingRadio && reply.getState() != null) {
+            pairingAwaitingRadio = false;
+            handler.removeCallbacks(pairingReplyTimeout);
+            callbacks.pairingFinished(reply.getState().isTrusted());
+        }
     }
 
     // === Firmware updates over the link (see FirmwareOtaController) ===

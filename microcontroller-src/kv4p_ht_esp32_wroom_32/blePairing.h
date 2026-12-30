@@ -86,6 +86,12 @@ struct BlePairingState {
   bool buttonWasDown;
   uint32_t buttonDownSinceMs;
   bool holdHandled;
+  // Last BLE authentication result, printed on USB for troubleshooting.
+  volatile bool authReportDue;
+  bool authReportSuccess;
+  bool authReportMitm;
+  uint8_t authReportMode;
+  uint8_t authReportFailReason;
 };
 
 BlePairingState blePairing = {};
@@ -134,6 +140,21 @@ inline void blePairingAuthComplete(bool success) {
   if (wasPairing && ++blePairing.failures >= BLE_PAIR_MAX_FAILURES) {
     blePairingCloseWindow();
   }
+}
+
+// Bluetooth task: an authentication finished. Only a pairing protected by the
+// passkey (MITM) makes the link trusted. A link secured any other way, for
+// example with keys Android derived from a no-code Bluetooth Classic pairing,
+// counts as a failed attempt. Returns whether the link is now trusted.
+inline bool blePairingAuthResult(bool success, bool mitm, uint8_t authMode, uint8_t failReason) {
+  blePairing.authReportSuccess = success;
+  blePairing.authReportMitm = mitm;
+  blePairing.authReportMode = authMode;
+  blePairing.authReportFailReason = failReason;
+  blePairing.authReportDue = true;
+  bool trusted = success && mitm;
+  blePairingAuthComplete(trusted);
+  return trusted;
 }
 
 inline void blePairingConnected() {

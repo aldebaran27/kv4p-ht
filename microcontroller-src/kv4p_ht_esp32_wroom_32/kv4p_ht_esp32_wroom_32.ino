@@ -707,6 +707,14 @@ void deviceStateLoop() {
 // lands in the middle of protocol frames. A USB cable already gives full control
 // of the radio, so this shows the code to no one who couldn't pair anyway.
 void pairingCodeUsbLoop() {
+  if (blePairing.authReportDue && !protocolUsbSession.hostActivitySeen) {
+    blePairing.authReportDue = false;
+    bool trusted = blePairing.authReportSuccess && blePairing.authReportMitm;
+    Serial.printf("\nBluetooth pairing result: %s (secured=%s, passkey-protected=%s, mode=0x%02x, reason=0x%02x)\n",
+                  trusted ? "paired" : "NOT trusted",
+                  blePairing.authReportSuccess ? "yes" : "no", blePairing.authReportMitm ? "yes" : "no",
+                  blePairing.authReportMode, blePairing.authReportFailReason);
+  }
   static uint32_t lastPrintMs = 0;
   static bool printedThisWindow = false;
   static uint32_t windowOpenedMs = 0;

@@ -282,7 +282,7 @@
     <string name="pairing_action">Pair</string>
     <string name="pairing_not_now">Not now</string>
     <string name="pairing_done">Paired. This phone can now control the radio and update its firmware.</string>
-    <string name="pairing_failed">Pairing didn\'t work. Check that the radio was turned on less than 2 minutes ago and that you typed the code its light blinks. After 3 wrong codes, turn the radio off and on for a new one.</string>
+    <string name="pairing_failed">Pairing didn\'t work. Check that the radio was turned on less than 2 minutes ago and that you typed the code its light blinks. After 3 wrong codes, turn the radio off and on for a new one. If your phone paired without asking for a code, remove the radio in your phone\'s Bluetooth settings, then try again.</string>
     <string name="pairing_unavailable">Pairing needs a Bluetooth LE connection to a radio with current firmware.</string>
     <string name="firmware_ota_button">Update firmware over Bluetooth</string>
     <string name="firmware_ota_title">Update radio firmware</string>

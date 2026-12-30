@@ -268,6 +268,24 @@ static void test_bonded_phone_reconnecting_leaves_window_open() {
   TEST_ASSERT_TRUE(blePairing.windowOpen);
 }
 
+static void test_pairing_without_passkey_is_not_trusted() {
+  blePairingOpenWindow(nativeMillis());
+  blePairingConnected();
+  TEST_ASSERT_TRUE(blePairingAcceptRequest());
+  // Secured, but not with the passkey (e.g. keys from a no-code Classic pairing).
+  TEST_ASSERT_FALSE(blePairingAuthResult(true, false, 0x09, 0));
+  TEST_ASSERT_FALSE(blePairingLinkTrusted());
+  TEST_ASSERT_TRUE(blePairing.windowOpen);
+  TEST_ASSERT_EQUAL(1, blePairing.failures);
+  TEST_ASSERT_TRUE(blePairing.authReportDue);
+  TEST_ASSERT_FALSE(blePairing.authReportMitm);
+  // The real pairing with the passkey still works afterwards.
+  TEST_ASSERT_TRUE(blePairingAcceptRequest());
+  TEST_ASSERT_TRUE(blePairingAuthResult(true, true, 0x0d, 0));
+  TEST_ASSERT_TRUE(blePairingLinkTrusted());
+  TEST_ASSERT_FALSE(blePairing.windowOpen);
+}
+
 static void test_three_failed_attempts_close_window() {
   blePairingOpenWindow(nativeMillis());
   blePairingConnected();
@@ -458,6 +476,7 @@ static int runTests() {
   RUN_TEST(test_pairing_requests_only_accepted_while_open);
   RUN_TEST(test_successful_pairing_trusts_link_and_closes_window);
   RUN_TEST(test_bonded_phone_reconnecting_leaves_window_open);
+  RUN_TEST(test_pairing_without_passkey_is_not_trusted);
   RUN_TEST(test_three_failed_attempts_close_window);
   RUN_TEST(test_button_hold_opens_window_only_with_no_host);
   RUN_TEST(test_without_require_everything_works_unpaired);

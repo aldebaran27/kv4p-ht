@@ -24,6 +24,12 @@ Every time pairing opens, the radio picks a new code. After 3 wrong codes, or on
 
 Other KISS apps, such as APRSdroid, can pair through your phone's Bluetooth settings in the same way.
 
+## If the phone pairs without asking for a code
+
+The radio also speaks Bluetooth Classic, for older KISS apps, and pairing with it from your phone's Bluetooth settings needs no code. That pairing gives no trust: the radio only trusts a phone that typed its passkey, and the app only says "paired" once the radio confirms it. If pairing in the app finishes without a code prompt, or says it didn't work, remove the radio in your phone's Bluetooth settings (Forget / Unpair), then pair again from the app.
+
+With a USB serial terminal open, the radio prints each result, for example `Bluetooth pairing result: NOT trusted (secured=yes, passkey-protected=no, ...)`.
+
 ## Settings
 
 All of these are in **Settings → Radio pairing**, and only a paired phone or a USB connection can change them:

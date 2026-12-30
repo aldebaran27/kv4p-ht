@@ -36,7 +36,11 @@ public:
   // The phone asked to pair: only while the pairing window is open.
   bool onSecurityRequest() override { return blePairingAcceptRequest(); }
   void onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) override {
-    blePairingAuthComplete(cmpl.success);
+    bool mitm = (cmpl.auth_mode & ESP_LE_AUTH_REQ_MITM) != 0;
+    if (!blePairingAuthResult(cmpl.success, mitm, cmpl.auth_mode, cmpl.fail_reason) && cmpl.success) {
+      // Secured without the passkey: don't keep that bond.
+      esp_ble_remove_bond_device(cmpl.bd_addr);
+    }
   }
   // Numeric comparison isn't used (the radio has no yes/no input).
   bool onConfirmPIN(uint32_t) override { return false; }
