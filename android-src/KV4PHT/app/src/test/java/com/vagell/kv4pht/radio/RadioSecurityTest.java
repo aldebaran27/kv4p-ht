@@ -43,6 +43,19 @@ public class RadioSecurityTest {
     }
 
     @Test
+    public void readsCustomBuildLabelAfterReply() {
+        byte[] label = "v2.1.0.1-custom+14".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] wire = new byte[1 + 4 + label.length];
+        wire[1] = RadioSecurity.OP_GET;
+        System.arraycopy(label, 0, wire, 5, label.length);
+        assertEquals("v2.1.0.1-custom+14", RadioSecurity.buildLabel(ByteBuffer.wrap(wire), 1, 4 + label.length));
+        RadioSecurity.Reply r = RadioSecurity.Reply.parse(ByteBuffer.wrap(wire), 1, 4 + label.length);
+        assertEquals(RadioSecurity.OP_GET, r.getOp());
+        // Official firmware and unlabelled builds send just the 4 bytes.
+        assertNull(RadioSecurity.buildLabel(ByteBuffer.wrap(wire), 1, 4));
+    }
+
+    @Test
     public void parsesReply() {
         byte[] wire = {9, RadioSecurity.OP_SET_REQUIRE, RadioSecurity.STATUS_OK, 0b111, 3};
         RadioSecurity.Reply r = RadioSecurity.Reply.parse(ByteBuffer.wrap(wire), 1, 4);

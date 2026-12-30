@@ -22,6 +22,8 @@ Once a day, the **Custom release** workflow:
 3. Builds the firmware, Android APK and unsigned iPhone app, and runs all the tests.
 4. Publishes a release `v2.1.0.1-custom` with the APK, the firmware `.bin`, the unsigned `.ipa`, a git bundle of the exact changes, and `altstore-source.json`, the AltStore / SideStore source that lets iPhone users install and update the app for free ([IPHONE-INSTALL.md](IPHONE-INSTALL.md)).
 
+Each firmware is stamped with a build label, the release plus the run number (for example `v2.1.0.1-custom+14`). The radio prints it in its USB startup text, and the custom apps show it next to the firmware version in Settings. The firmware version itself stays at the official number (19), because the apps use it as a compatibility check and the official app would refuse anything else.
+
 It never pushes to any branch. You can also run it yourself from the **Actions** tab (**Custom release → Run workflow**), optionally naming a tag or forcing a rebuild.
 
 ## One-time setup

@@ -36,6 +36,8 @@ public final class RadioSession {
     public var bandPlan = BandPlan() { didSet { updateTxAllowed() } }
     /// What the radio last said about pairing; nil until it answers, or if it can't pair.
     public private(set) var security: RadioSecurity.State?
+    /// The custom build label the radio reported, or nil (official firmware, or not known yet).
+    public private(set) var buildLabel: String?
     /// The radio's latest HELLO, even a redacted one (so pairing knows the firmware).
     public private(set) var lastHello: Hello?
 
@@ -117,6 +119,7 @@ public final class RadioSession {
         lastHello = nil
         lastDeviceState = nil
         security = nil
+        buildLabel = nil
         if let update = firmwareUpdate, update.isActive { update.disconnected() }
         firmwareUpdate = nil
         window = 0
@@ -147,6 +150,7 @@ public final class RadioSession {
         case .security:
             guard let reply = RadioSecurity.Reply(payload) else { return }
             security = reply.state
+            if let label = reply.buildLabel { buildLabel = label }
             onEvent(.security(reply.state))
         case .ota:
             firmwareUpdate?.handleReply(payload, now: now)

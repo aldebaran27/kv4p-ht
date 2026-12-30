@@ -73,6 +73,7 @@
     <string name="repeaterbook_api_key_hint">Paste or enter key</string>
     <string name="app_version">App version</string>
     <string name="firmware_version">Firmware version</string>
+    <string name="firmware_build_label">custom build %1$s</string>
     <string name="to" translatable="false">to&#160;</string>
     <string name="kv4p_aprs_message" translatable="false">KV4P</string>
     <string name="message_body_example">The quick brown fox jumped over the lazy dog.</string>

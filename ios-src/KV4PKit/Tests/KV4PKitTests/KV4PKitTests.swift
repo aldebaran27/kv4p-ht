@@ -387,6 +387,13 @@ final class SecurityTests: XCTestCase {
         XCTAssertNil(RadioSecurity.Reply([0, 0, 0]))
     }
 
+    func testReplyBuildLabel() throws {
+        let r = try XCTUnwrap(RadioSecurity.Reply([0, 0, 0, 1] + Array("v2.1.0.1-custom+14".utf8)))
+        XCTAssertEqual(r.buildLabel, "v2.1.0.1-custom+14")
+        XCTAssertEqual(r.state.pairedPhones, 1)
+        XCTAssertNil(RadioSecurity.Reply([0, 0, 0, 1])?.buildLabel)  // official firmware
+    }
+
     func testPasskeyBlinks() {
         XCTAssertEqual((0...9).map(RadioSecurity.blinks(forDigit:)), [10, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     }

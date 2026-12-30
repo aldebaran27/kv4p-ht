@@ -2073,6 +2073,7 @@ public class RadioAudioService extends Service {
         }
         radioSupportsPairing = false;
         radioSecurity = null;
+        radioBuildLabel = null;
         autoPairAwaitingStatus = false;
         if (pairingAwaitingRadio) {
             pairingAwaitingRadio = false;
@@ -2847,6 +2848,12 @@ public class RadioAudioService extends Service {
 
     private boolean radioSupportsPairing = false;
     private volatile RadioSecurity.Status radioSecurity;
+    private volatile String radioBuildLabel;
+
+    /** The custom build label the radio reported, or null (official firmware, or not known yet). */
+    public String getRadioBuildLabel() {
+        return radioBuildLabel;
+    }
 
     /** What the radio last said about pairing, or null if it doesn't support it or isn't connected. */
     public RadioSecurity.Status getRadioSecurity() {
@@ -3532,6 +3539,10 @@ public class RadioAudioService extends Service {
                 break;
 
             case COMMAND_SECURITY:
+                String label = RadioSecurity.buildLabel(param, offset, len);
+                if (label != null) {
+                    radioBuildLabel = label;
+                }
                 handleSecurityReply(RadioSecurity.Reply.parse(param, offset, len));
                 break;
 

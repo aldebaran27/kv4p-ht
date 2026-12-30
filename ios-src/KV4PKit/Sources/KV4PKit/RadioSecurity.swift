@@ -36,9 +36,16 @@ public enum RadioSecurity {
         public var op: UInt8
         public var status: Status
         public var state: State
+        /// A custom release's build label after the 4 reply bytes (e.g. "v2.1.0.1-custom+14"), if any.
+        public var buildLabel: String?
 
         public init?(_ payload: [UInt8]) {
             guard payload.count >= 4 else { return nil }
+            if payload.count > 4 {
+                let label = String(decoding: payload[4...], as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                buildLabel = label.isEmpty ? nil : label
+            }
             op = payload[0]
             status = Status(rawValue: payload[1]) ?? .badRequest
             let flags = payload[2]

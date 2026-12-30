@@ -58,6 +58,19 @@ public final class RadioSecurity {
         int pairedPhones;
     }
 
+    /**
+     * The custom release build label that follows the 4 reply bytes, e.g.
+     * "v2.1.0.1-custom+14", or null when the firmware sends none.
+     */
+    static String buildLabel(ByteBuffer buf, int offset, int len) {
+        if (buf == null || !buf.hasArray() || len <= 4 || offset < 0 || buf.limit() < offset + len) {
+            return null;
+        }
+        String label = new String(buf.array(), buf.arrayOffset() + offset + 4, len - 4,
+            java.nio.charset.StandardCharsets.UTF_8).trim();
+        return label.isEmpty() ? null : label;
+    }
+
     /** One COMMAND_SECURITY reply: [op, status, flags, bondCount]. */
     @Value
     public static class Reply {

@@ -112,6 +112,15 @@ final class RadioController: ObservableObject {
         case failed(String)
     }
     @Published var pairingScreen: PairingScreen?
+    /// "19 · custom build v2.1.0.1-custom+14": the radio's firmware, for Settings.
+    @Published private(set) var firmwareInfo: String?
+
+    private func updateFirmwareInfo() {
+        guard let hello = session.lastHello else { firmwareInfo = nil; return }
+        var info = "\(hello.firmware.version)"
+        if let label = session.buildLabel { info += " · custom build \(label)" }
+        firmwareInfo = info
+    }
     /// True while a radio that can't be used without pairing is waiting for the user.
     private var pairingRequired = false
 
@@ -176,6 +185,7 @@ final class RadioController: ObservableObject {
             if pttActive { endPtt() }
             session.reset()
             security = nil
+            firmwareInfo = nil
             link = .connecting(name)
         case .ready(let name): link = .connecting(name) // waiting for HELLO
         case .failed(let message): link = .problem(message)
@@ -188,6 +198,7 @@ final class RadioController: ObservableObject {
             radioName = hello.name
             if case .connecting(let name) = link { link = .connected(name) } else { link = .connected(hello.name) }
             bandLabel = hello.firmware.moduleType == .vhf ? "VHF" : "UHF"
+            updateFirmwareInfo()
             firmwareWarning = hello.firmware.version == RadioSession.expectedFirmwareVersion ? nil
                 : "Radio firmware v\(hello.firmware.version); this app expects v\(RadioSession.expectedFirmwareVersion)."
             applyRadioState(hello.deviceState)
@@ -223,6 +234,7 @@ final class RadioController: ObservableObject {
             aprs.receive(bytes)
         case .security(let state):
             security = state
+            updateFirmwareInfo()
             if awaitingPairingConfirmation {
                 awaitingPairingConfirmation = false
                 if state.trusted {

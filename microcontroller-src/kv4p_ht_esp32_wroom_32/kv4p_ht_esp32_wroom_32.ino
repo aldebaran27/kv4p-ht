@@ -411,6 +411,9 @@ void setup() {
   Serial.println("Use `logcat` or a kv4p decoder to view readable logs.");
   Serial.println("More info: https://github.com/VanceVagell/kv4p-ht/blob/main/microcontroller-src/kv4p_ht_esp32_wroom_32/readme.md");
   Serial.println("==============================");
+  if (strlen(KV4P_BUILD_LABEL) > 0) {
+    Serial.printf("Firmware %u, build %s\n", (unsigned)FIRMWARE_VER, KV4P_BUILD_LABEL);
+  }
   formatDeviceName(deviceName, sizeof(deviceName), hw.rfModuleType);
   bluetoothStarted = SerialBT.begin(deviceName);
   if (bluetoothStarted) {

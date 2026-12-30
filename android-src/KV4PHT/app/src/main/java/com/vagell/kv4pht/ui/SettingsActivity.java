@@ -317,9 +317,27 @@ public class SettingsActivity extends AppCompatActivity {
         TextView appVersionTextView = findViewById(R.id.settings_app_version);
         appVersionTextView.setText(appVersionTextView.getText() + " " + BuildConfig.VERSION_NAME);
 
+        updateFirmwareVersionText();
+    }
+
+    private CharSequence firmwareVersionPrefix;
+
+    /** "Firmware version 19", plus the custom build label once the radio has sent it. */
+    private void updateFirmwareVersionText() {
         TextView firmwareVersionTextView = findViewById(R.id.settings_firmware_version);
-        firmwareVersionTextView.setText(firmwareVersionTextView.getText() + " " +
-                (firmwareVersion == -1 ? "unknown" : Integer.toString(firmwareVersion)));
+        if (firmwareVersionTextView == null) {
+            return;
+        }
+        if (firmwareVersionPrefix == null) {
+            firmwareVersionPrefix = firmwareVersionTextView.getText();
+        }
+        String text = firmwareVersionPrefix + " " + (firmwareVersion == -1 ? "unknown" : Integer.toString(firmwareVersion));
+        RadioAudioService service = radioAudioService;
+        String label = service != null ? service.getRadioBuildLabel() : null;
+        if (label != null) {
+            text += " · " + getString(R.string.firmware_build_label, label);
+        }
+        firmwareVersionTextView.setText(text);
     }
 
     private void setTextIfPresent(Map<String, String> settings, String key, int viewId) {
@@ -752,6 +770,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void updatePairingSection() {
+        updateFirmwareVersionText();
         TextView status = findViewById(R.id.pairingStatusText);
         if (status == null) return;
         RadioAudioService service = radioAudioService;

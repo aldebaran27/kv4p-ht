@@ -37,6 +37,9 @@ struct SettingsView: View {
                     NavigationLink("Radio pairing") { PairingSettingsView() }
                     NavigationLink("On-air encryption") { AirEncryptionSettingsView() }
                 }
+                Section("About") {
+                    LabeledContent("Firmware", value: radio.firmwareInfo ?? "Not connected")
+                }
                 Section {
                     Button("Update radio firmware…") { choosingFirmware = true }
                         .disabled(!radio.isConnected || !radio.linkPaired)

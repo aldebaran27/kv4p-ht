@@ -137,8 +137,15 @@ jobs:
       - name: Install PlatformIO
         run: python -m pip install platformio==6.1.18
       - name: Build release firmware
+        env:
+          # Shown by the custom app and on USB, e.g. "v2.1.0.1-custom+14" (release + run).
+          PLATFORMIO_BUILD_FLAGS: -DKV4P_BUILD_LABEL_RAW=${{ needs.prepare.outputs.release }}+${{ github.run_number }}
         working-directory: microcontroller-src
-        run: pio run -e esp32dev-release
+        # Copied out at once: PlatformIO wipes .pio/build when the tests below run
+        # with different build flags.
+        run: |
+          pio run -e esp32dev-release
+          cp .pio/build/esp32dev-release/firmware.bin "$GITHUB_WORKSPACE/firmware.bin"
       - name: Install libraries the native tests borrow from the esp32dev build
         working-directory: microcontroller-src
         run: pio pkg install -e esp32dev
@@ -148,7 +155,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: custom-firmware
-          path: microcontroller-src/.pio/build/esp32dev-release/firmware.bin
+          path: firmware.bin
+          if-no-files-found: error
           retention-days: 7
 
   android:

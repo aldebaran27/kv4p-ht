@@ -660,14 +660,30 @@ void inline protocolLoop() {
 
 // ---- COMMAND_HOST_SECURITY (see blePairing.h) ----
 
+// Build label of a custom release (e.g. v2.1.0.1-custom+14), set by its build
+// with -DKV4P_BUILD_LABEL_RAW=<label>. FIRMWARE_VER stays the compatibility
+// number the apps check; this only tells people which build is on the radio.
+#define KV4P_STRINGIFY2(x) #x
+#define KV4P_STRINGIFY(x) KV4P_STRINGIFY2(x)
+#ifdef KV4P_BUILD_LABEL_RAW
+#define KV4P_BUILD_LABEL KV4P_STRINGIFY(KV4P_BUILD_LABEL_RAW)
+#else
+#define KV4P_BUILD_LABEL ""
+#endif
+static constexpr size_t KV4P_BUILD_LABEL_MAX = 48;
+
 inline void securityReply(ProtocolSession &session, uint8_t op, uint8_t status) {
   if (session.stream == nullptr) return;
   uint8_t flags = (blePairing.requirePairing ? SECURITY_FLAG_REQUIRE_PAIRING : 0)
     | (protocolSessionTrusted(session) ? SECURITY_FLAG_SESSION_TRUSTED : 0)
     | (blePairing.windowOpen ? SECURITY_FLAG_WINDOW_OPEN : 0);
   uint8_t bonds = blePairingBondCount != nullptr ? blePairingBondCount() : 0;
-  uint8_t reply[4] = {op, status, flags, bonds};
-  sendKv4pVendorFrame(*session.stream, COMMAND_SECURITY, reply, sizeof(reply));
+  // [op, status, flags, bonds] then, in a labelled build, the label's bytes.
+  uint8_t reply[4 + KV4P_BUILD_LABEL_MAX] = {op, status, flags, bonds};
+  size_t labelLen = strlen(KV4P_BUILD_LABEL);
+  if (labelLen > KV4P_BUILD_LABEL_MAX) labelLen = KV4P_BUILD_LABEL_MAX;
+  memcpy(reply + 4, KV4P_BUILD_LABEL, labelLen);
+  sendKv4pVendorFrame(*session.stream, COMMAND_SECURITY, reply, 4 + labelLen);
 }
 
 inline void securityHandleCommand(ProtocolSession &session, const uint8_t *params, size_t len) {
