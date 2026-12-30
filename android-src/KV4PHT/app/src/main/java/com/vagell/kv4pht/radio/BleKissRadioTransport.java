@@ -337,6 +337,11 @@ final class BleKissRadioTransport implements RadioTransport {
                 return;
             }
             secureCharacteristic = service.getCharacteristic(SECURE_CHAR_UUID);
+            if (ready) {
+                // Rediscovered on a live link (for example after pairing): keep the session.
+                Log.i(TAG, "BLE KISS services rediscovered; keeping the session");
+                return;
+            }
             useWriteNoResponse = (txCharacteristic.getProperties()
                 & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
             Log.i(TAG, "BLE KISS TX write mode=" + (useWriteNoResponse ? "no-response" : "with-response"));
@@ -357,6 +362,11 @@ final class BleKissRadioTransport implements RadioTransport {
             attPayloadSize = Math.max(20, Math.min(mtu - 3, 512));
             Log.i(TAG, "BLE KISS MTU=" + mtu + " payload=" + attPayloadSize);
         }
+        if (ready) {
+            // The MTU can change again on a live link, for example after pairing. Subscribing
+            // again would make the app start a new handshake the radio never answers.
+            return;
+        }
         BluetoothGattService service = callbackGatt.getService(SERVICE_UUID);
         BluetoothGattCharacteristic rxCharacteristic = service != null ? service.getCharacteristic(RX_CHAR_UUID) : null;
         if (rxCharacteristic != null) {
@@ -372,6 +382,9 @@ final class BleKissRadioTransport implements RadioTransport {
             return;
         }
         if (status == BluetoothGatt.GATT_SUCCESS) {
+            if (ready) {
+                return;  // already subscribed; this session is still running
+            }
             ready = true;
             listener.onReady();
             while (!pendingNotifications.isEmpty()) {
