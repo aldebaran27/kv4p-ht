@@ -278,7 +278,7 @@
     <string name="forget_phones_action">Forget</string>
     <string name="pairing_title">Pair with this radio</string>
     <string name="pairing_required_title">This radio requires pairing</string>
-    <string name="pairing_instructions">1. Turn the radio off and on (or, if it has a button, hold it for 5 seconds with no phone connected). For the next 2 minutes it accepts a new phone.\n\n2. Watch the blue light on the radio\'s ESP32 board. It blinks a 6-digit code, one digit at a time: count the blinks for each digit (10 blinks means 0). There\'s a short pause between digits and a long pause before the code repeats.\n\n3. Tap Pair, then type the 6 digits when your phone asks for the Bluetooth pairing code.</string>
+    <string name="pairing_instructions">1. Turn the radio off and on (or, if it has a button, hold it for 5 seconds with no phone connected). For the next 2 minutes it accepts a new phone.\n\n2. Watch the blue light on the radio\'s ESP32 board. It blinks a 6-digit code, one digit at a time: count the blinks for each digit (10 blinks means 0). There\'s a short pause between digits and a long pause before the code repeats. No blue light? Plug the radio into a computer and open a serial terminal at 115200 baud: it prints the code every 10 seconds.\n\n3. Tap Pair, then type the 6 digits when your phone asks for the Bluetooth pairing code.</string>
     <string name="pairing_action">Pair</string>
     <string name="pairing_not_now">Not now</string>
     <string name="pairing_done">Paired. This phone can now control the radio and update its firmware.</string>

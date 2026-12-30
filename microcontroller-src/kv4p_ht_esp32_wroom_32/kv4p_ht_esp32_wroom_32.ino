@@ -702,6 +702,31 @@ void deviceStateLoop() {
   END_EVERY_N_MILLISECONDS();
 }
 
+// Prints the pairing code as text on USB while pairing is open, for boards with
+// no LED to blink it on. Only while no app uses the USB port, so the text never
+// lands in the middle of protocol frames. A USB cable already gives full control
+// of the radio, so this shows the code to no one who couldn't pair anyway.
+void pairingCodeUsbLoop() {
+  static uint32_t lastPrintMs = 0;
+  static bool printedThisWindow = false;
+  static uint32_t windowOpenedMs = 0;
+  if (!blePairing.windowOpen || protocolUsbSession.hostActivitySeen) {
+    printedThisWindow = false;
+    return;
+  }
+  uint32_t now = millis();
+  if (blePairing.windowOpenedMs != windowOpenedMs) {
+    windowOpenedMs = blePairing.windowOpenedMs;
+    printedThisWindow = false;
+  }
+  if (printedThisWindow && now - lastPrintMs < 10000) return;
+  printedThisWindow = true;
+  lastPrintMs = now;
+  uint32_t secondsLeft = (int32_t)(blePairing.windowUntilMs - now) > 0 ? (blePairing.windowUntilMs - now + 999) / 1000 : 0;
+  Serial.printf("\nBluetooth pairing code: %06lu (open for %lu more seconds)\n",
+                (unsigned long)blePairing.passkey, (unsigned long)secondsLeft);
+}
+
 void usbHostLoop() {
 #if KV4P_ALLOW_BLE_WITH_USB
   // Developer build: never latch USB ownership, so BLE keeps advertising and
@@ -801,6 +826,7 @@ void loop() {
   blePairingLoop(isPhysPtt1Down || isPhysPtt2Down,
                  protocolHasBleSession() || protocolHasBtSession() || protocolUsbSession.hostActivitySeen);
   protocolLoop();
+  pairingCodeUsbLoop();
   usbHostLoop();
   bluetoothLoop();
   bleKissLoop();
