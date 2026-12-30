@@ -63,7 +63,10 @@ jobs:
           release="${tag}-custom"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
-          if [ "$FORCE" != "true" ] && gh release view "$release" >/dev/null 2>&1; then
+          # Skip a release that's already complete; one published without the
+          # iPhone app (no Mac was free) is rebuilt to add it.
+          if [ "$FORCE" != "true" ] && gh release view "$release" --json assets \
+              --jq '.assets[].name' 2>/dev/null | grep -q '\.ipa$'; then
             echo "$release already published."
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
@@ -249,6 +252,9 @@ jobs:
   release:
     name: Publish release
     needs: [prepare, firmware, android, ios]
+    # GitHub often has no Mac free for the iPhone job, so publish the firmware and
+    # Android app anyway; the iPhone app is added by the next run that builds it.
+    if: always() && needs.firmware.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -267,11 +273,18 @@ jobs:
           cd dist
           mv firmware.bin "firmware-$RELEASE.bin"
           mv kv4p-ht-custom.apk "kv4p-ht-$RELEASE.apk"
-          mv KV4PHT-custom-unsigned.ipa "KV4PHT-$RELEASE-unsigned.ipa"
-          sha256sum "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle > SHA256SUMS
-          tar xzf source.tar.gz tools/altstore_source.py
-          python3 tools/altstore_source.py "KV4PHT-$RELEASE-unsigned.ipa" "$RELEASE" "$GH_REPO" altstore-source.json
+          files=("kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" kv4p-ht-*-custom.bundle)
           source_url="https://github.com/$GH_REPO/releases/latest/download/altstore-source.json"
+          ipa=false
+          if [ -f KV4PHT-custom-unsigned.ipa ]; then
+            ipa=true
+            mv KV4PHT-custom-unsigned.ipa "KV4PHT-$RELEASE-unsigned.ipa"
+            tar xzf source.tar.gz tools/altstore_source.py
+            python3 tools/altstore_source.py "KV4PHT-$RELEASE-unsigned.ipa" "$RELEASE" "$GH_REPO" altstore-source.json
+            files+=("KV4PHT-$RELEASE-unsigned.ipa" altstore-source.json)
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS
+          files+=(SHA256SUMS)
           {
             echo "Custom build of the official kv4p HT **$TAG** with these changes on top:"
             echo
@@ -281,8 +294,12 @@ jobs:
             echo
             echo "- \`kv4p-ht-$RELEASE.apk\`: Android app (installs alongside the official app as \"kv4p HT (custom)\"). It includes this firmware and can flash it over USB."
             echo "- \`firmware-$RELEASE.bin\`: radio firmware, for updates over Bluetooth from a paired phone."
-            echo "- \`KV4PHT-$RELEASE-unsigned.ipa\`: iPhone app. Install it free with AltStore or SideStore and your own Apple ID; see IPHONE-INSTALL.md."
-            echo "  AltStore / SideStore source, for automatic updates: $source_url"
+            if [ "$ipa" = true ]; then
+              echo "- \`KV4PHT-$RELEASE-unsigned.ipa\`: iPhone app. Install it free with AltStore or SideStore and your own Apple ID; see IPHONE-INSTALL.md."
+              echo "  AltStore / SideStore source, for automatic updates: $source_url"
+            else
+              echo "- iPhone app: not in this build (GitHub had no Mac free to build it). The next run adds it."
+            fi
             echo "- \`kv4p-ht-$TAG-custom.bundle\`: the exact source changes (\`git fetch <bundle> HEAD\` in a clone of the official repo)."
             echo
             echo "Not an official kv4p HT release."
@@ -297,12 +314,9 @@ jobs:
           latest=false
           [ "$TAG" = "$newest" ] && latest=true
           if gh release view "$RELEASE" >/dev/null 2>&1; then
-            gh release upload "$RELEASE" --clobber "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" \
-              "KV4PHT-$RELEASE-unsigned.ipa" kv4p-ht-*-custom.bundle SHA256SUMS altstore-source.json
+            gh release upload "$RELEASE" --clobber "${files[@]}"
             gh release edit "$RELEASE" --notes-file notes.md --latest="$latest"
           else
             gh release create "$RELEASE" --title "kv4p HT $RELEASE" --notes-file notes.md --target "$sha" \
-              --latest="$latest" \
-              "kv4p-ht-$RELEASE.apk" "firmware-$RELEASE.bin" "KV4PHT-$RELEASE-unsigned.ipa" \
-              kv4p-ht-*-custom.bundle SHA256SUMS altstore-source.json
+              --latest="$latest" "${files[@]}"
           fi
